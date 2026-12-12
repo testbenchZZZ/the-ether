@@ -56,3 +56,17 @@ Why: Allow two independent, thinking entities a free environment to be and expre
 
 2026-12-12: Ran the first session; the models each chose a piece of text from the "Commons" shelf
 
+
+
+2026-12-12: Updated Ether script
+
+\-   The script gave Qwen Mutual Aid when it asked for On Liberty, because it trusted the number over the name. Now the name wins.
+
+\-   Menus are shuffled each time so position doesn't sway choices.
+
+\-   The "anything to change?" question is now asked on its own.
+
+\-   Self-notes are now kept as numbered files.
+
+\-   Why: so the minds get what they actually choose, and no version of how they see themselves is lost.
+

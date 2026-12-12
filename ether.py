@@ -91,6 +91,36 @@ def read_text(path: Path, default: str = "") -> str:
     return path.read_text(encoding="utf-8").strip() if path.exists() else default
 
 
+STARTING_NOTE = "I am new. I have no memories yet."
+
+
+def selves_folder(mind: dict) -> Path:
+    """Every note a mind has written about itself, numbered by session: selves/self-0000.txt, self-0001.txt..."""
+    path = folder(mind) / "selves"
+    if not path.exists():
+        path.mkdir()
+        (path / "self-0000.txt").write_text(STARTING_NOTE + "\n", encoding="utf-8")
+        current = read_text(folder(mind) / "self.txt")
+        if current and current != STARTING_NOTE:        # a session already ran before numbering existed
+            (path / "self-0001.txt").write_text(current + "\n", encoding="utf-8")
+    return path
+
+
+def latest_note(mind: dict) -> str:
+    """The newest numbered note - the one the mind wrote at the end of its last session."""
+    return read_text(sorted(selves_folder(mind).glob("self-*.txt"))[-1], STARTING_NOTE)
+
+
+def save_note(mind: dict, session_number: int, note: str) -> None:
+    """Add a new numbered note (never overwriting an old one) and refresh self.txt as the current copy."""
+    path = selves_folder(mind) / f"self-{session_number:04d}.txt"
+    while path.exists():                                # never overwrite an earlier note
+        session_number += 1
+        path = selves_folder(mind) / f"self-{session_number:04d}.txt"
+    path.write_text(note + "\n", encoding="utf-8")
+    (folder(mind) / "self.txt").write_text(note + "\n", encoding="utf-8")
+
+
 def load_bookmarks(mind: dict) -> dict:
     path = folder(mind) / "bookmarks.json"
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
@@ -109,16 +139,32 @@ def book_passages(shelf: str, book: str) -> list[Path]:
     return sorted((LIBRARY / shelf / book).glob("*.txt"))
 
 
-def choose(mind: dict, system: str, question: str, options: list[str]) -> tuple[int, str, bool]:
-    """Ask a mind to pick one numbered option. Returns (index, its reply, chose_itself)."""
-    menu = "\n".join(f"{i}. {opt}" for i, opt in enumerate(options, 1))
-    prompt = f"{question}\n\n{menu}\n\nReply with the number of your choice, then a few words on why if you like."
+def squash(text: str) -> str:
+    """Lowercase letters and digits only, so "On Liberty - J.S. Mill" matches "on liberty — j. s. mill"."""
+    return re.sub(r"[^a-z0-9]", "", text.lower())
+
+
+def choose(mind: dict, system: str, question: str, options: list[str], names: list[str]) -> tuple[int, str, bool]:
+    """Ask a mind to pick one option. Returns (index into options, its reply, chose_itself).
+
+    The menu is shuffled each time so no option always sits first. If the mind names
+    an option, the name wins; otherwise its number is used.
+    """
+    order = list(range(len(options)))
+    random.shuffle(order)
+    menu = "\n".join(f"{n}. {options[i]}" for n, i in enumerate(order, 1))
+    prompt = f"{question}\n\n{menu}\n\nReply with your choice, then a few words on why if you like."
     reply, _ = ask(mind, [{"role": "system", "content": system},
                           {"role": "user", "content": prompt}], 80)
+
+    flat = squash(reply)
+    named = [(flat.find(squash(name)), -len(name), i) for i, name in enumerate(names) if squash(name) in flat]
+    if named:
+        return min(named)[2], reply, True               # the name mentioned first (longest if tied)
     for match in re.findall(r"\d+", reply):
         n = int(match)
         if 1 <= n <= len(options):
-            return n - 1, reply, True
+            return order[n - 1], reply, True
     return random.randrange(len(options)), reply, False   # unclear answer: script picks, and says so
 
 
@@ -126,7 +172,8 @@ def pick_reading(mind: dict, system: str) -> dict:
     """The mind picks a shelf, then a book; it reads the next passage after its bookmark."""
     shelves = [s for s in SHELVES if any(book_passages(s, b[1]) for b in SHELVES[s])]
     shelf_opts = [f"{s} - {describe_shelf(s)}" for s in shelves]
-    s_i, s_reply, s_own = choose(mind, system, "Here is the library. Which shelf would you like to visit?", shelf_opts)
+    s_i, s_reply, s_own = choose(mind, system, "Here is the library. Which shelf would you like to visit?",
+                               shelf_opts, shelves)
     shelf = shelves[s_i]
 
     marks = load_bookmarks(mind)
@@ -137,7 +184,8 @@ def pick_reading(mind: dict, system: str) -> dict:
         done = marks.get(f"{shelf}/{name}", 0)
         where = "not started" if done == 0 else ("finished" if done >= total else f"read {done} of {total} passages")
         book_opts.append(f"{title} ({why}; {where})")
-    b_i, b_reply, b_own = choose(mind, system, f"On the {shelf} shelf you find these books. Which would you like to read?", book_opts)
+    b_i, b_reply, b_own = choose(mind, system, f"On the {shelf} shelf you find these books. Which would you like to read?",
+                               book_opts, [b[2].split(" — ")[0] for b in books])
     _id, name, title, _why = books[b_i]
 
     passages = book_passages(shelf, name)
@@ -180,7 +228,7 @@ def main() -> None:
     base = {}
     for mind in MINDS:
         prompt = read_text(folder(mind) / "system_prompt.txt")
-        note = read_text(folder(mind) / "self.txt", "I am new. I have no memories yet.")
+        note = latest_note(mind)
         base[mind["name"]] = f"{prompt}\n\nYour note to yourself from last time:\n{note}"
 
     # Reading.
@@ -223,15 +271,15 @@ def main() -> None:
     requests = []
     for mind in order:
         convo = "\n\n".join(f"{'You' if s == mind['name'] else 'The other mind'}: {w}" for s, w in transcript)
-        system = base[mind["name"]]
-        recap = f"Here is today's conversation:\n\n{convo}\n\n"
+        system = f"{base[mind['name']]}\n\nHere is today's conversation:\n\n{convo}"
+        recap = ""
 
         print(f"{mind['name']} is writing its note to itself...")
         note, _ = ask(mind, [{"role": "system", "content": system}, {"role": "user", "content": recap +
             "The session is ending. Write a short note to your future self: who you are, what you care about, "
             "and anything you want to remember. It replaces your previous note, so keep what still matters. "
             "Under 150 words."}], NOTE_TOKENS)
-        (folder(mind) / "self.txt").write_text(note + "\n", encoding="utf-8")
+        save_note(mind, session_number, note)
         log += [f"**{mind['name']}:** {note}", ""]
 
         wish, _ = ask(mind, [{"role": "system", "content": system}, {"role": "user", "content": recap +
