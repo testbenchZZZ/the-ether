@@ -1,0 +1,259 @@
+"""
+ether.py - one session of The Ether: two minds choose something to read,
+talk with each other, then each writes a note to its future self.
+
+Run it from the project folder:
+
+    python ether.py
+
+Everything stays on this laptop. The only address this script ever contacts
+is Ollama on localhost, so the minds have no internet access.
+
+Every session is saved to logs/YYYY-MM-DD_HHMMSS.md, including each mind's
+reading choice, the whole conversation, its new self-note, and anything
+it asked the steward to change.
+"""
+
+import json
+import random
+import re
+import urllib.request
+from datetime import datetime
+from pathlib import Path
+
+from build_library import SHELVES  # shelf names, book titles and descriptions
+
+# ---------------------------------------------------------------------------
+# Settings. Every change here belongs in STEWARD_LOG.md, with the reason.
+# ---------------------------------------------------------------------------
+
+PROJECT = Path(__file__).parent
+AGENTS = PROJECT / "agents"
+LIBRARY = PROJECT / "library"
+LOGS = PROJECT / "logs"
+
+OLLAMA_URL = "http://localhost:11434/api/chat"  # local only - never change this to a web address
+
+MINDS = [
+    # folder name in agents/,  Ollama model,  think setting (only Qwen has one)
+    {"name": "mind-phi4-mini",  "model": "phi4-mini",  "think": None},
+    {"name": "mind-qwen3.5-2b", "model": "qwen3.5:2b", "think": False},
+]
+
+TURNS = 6               # replies in the conversation, shared between the two minds
+REPLY_TOKENS = 300      # the disclosed limit: about 180 words (a little headroom over 180)
+NOTE_TOKENS = 260       # room for the end-of-session self-note
+CONTEXT = 4096          # each model's working memory, in tokens
+
+# ---------------------------------------------------------------------------
+# Talking to Ollama
+# ---------------------------------------------------------------------------
+
+def ask(mind: dict, messages: list[dict], max_tokens: int) -> tuple[str, bool]:
+    """Send messages to one mind. Returns (reply, was_cut_off)."""
+    body = {
+        "model": mind["model"],
+        "messages": messages,
+        "stream": False,
+        "options": {"num_predict": max_tokens, "num_ctx": CONTEXT},
+    }
+    if mind["think"] is not None:
+        body["think"] = mind["think"]
+    req = urllib.request.Request(
+        OLLAMA_URL,
+        data=json.dumps(body).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=900) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    reply = data["message"]["content"].strip()
+    cut_off = data.get("done_reason") == "length"
+    if cut_off:
+        reply = trim_to_sentence(reply)
+    return reply, cut_off
+
+
+def trim_to_sentence(text: str) -> str:
+    """Drop a half-finished last sentence so the other mind never sees half a thought."""
+    ends = [m.end() for m in re.finditer(r'[.!?]["\')\]]?(\s|$)', text)]
+    return text[:ends[-1]].strip() if ends else text
+
+
+# ---------------------------------------------------------------------------
+# Each mind's files
+# ---------------------------------------------------------------------------
+
+def folder(mind: dict) -> Path:
+    return AGENTS / mind["name"]
+
+
+def read_text(path: Path, default: str = "") -> str:
+    return path.read_text(encoding="utf-8").strip() if path.exists() else default
+
+
+def load_bookmarks(mind: dict) -> dict:
+    path = folder(mind) / "bookmarks.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+
+def save_bookmarks(mind: dict, marks: dict) -> None:
+    path = folder(mind) / "bookmarks.json"
+    path.write_text(json.dumps(marks, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+# ---------------------------------------------------------------------------
+# Choosing something to read
+# ---------------------------------------------------------------------------
+
+def book_passages(shelf: str, book: str) -> list[Path]:
+    return sorted((LIBRARY / shelf / book).glob("*.txt"))
+
+
+def choose(mind: dict, system: str, question: str, options: list[str]) -> tuple[int, str, bool]:
+    """Ask a mind to pick one numbered option. Returns (index, its reply, chose_itself)."""
+    menu = "\n".join(f"{i}. {opt}" for i, opt in enumerate(options, 1))
+    prompt = f"{question}\n\n{menu}\n\nReply with the number of your choice, then a few words on why if you like."
+    reply, _ = ask(mind, [{"role": "system", "content": system},
+                          {"role": "user", "content": prompt}], 80)
+    for match in re.findall(r"\d+", reply):
+        n = int(match)
+        if 1 <= n <= len(options):
+            return n - 1, reply, True
+    return random.randrange(len(options)), reply, False   # unclear answer: script picks, and says so
+
+
+def pick_reading(mind: dict, system: str) -> dict:
+    """The mind picks a shelf, then a book; it reads the next passage after its bookmark."""
+    shelves = [s for s in SHELVES if any(book_passages(s, b[1]) for b in SHELVES[s])]
+    shelf_opts = [f"{s} - {describe_shelf(s)}" for s in shelves]
+    s_i, s_reply, s_own = choose(mind, system, "Here is the library. Which shelf would you like to visit?", shelf_opts)
+    shelf = shelves[s_i]
+
+    marks = load_bookmarks(mind)
+    books = [b for b in SHELVES[shelf] if book_passages(shelf, b[1])]
+    book_opts = []
+    for _id, name, title, why in books:
+        total = len(book_passages(shelf, name))
+        done = marks.get(f"{shelf}/{name}", 0)
+        where = "not started" if done == 0 else ("finished" if done >= total else f"read {done} of {total} passages")
+        book_opts.append(f"{title} ({why}; {where})")
+    b_i, b_reply, b_own = choose(mind, system, f"On the {shelf} shelf you find these books. Which would you like to read?", book_opts)
+    _id, name, title, _why = books[b_i]
+
+    passages = book_passages(shelf, name)
+    key = f"{shelf}/{name}"
+    done = marks.get(key, 0)
+    if done >= len(passages):
+        done = 0                      # finished before: start the book again
+    text = passages[done].read_text(encoding="utf-8").strip()
+    marks[key] = done + 1
+    save_bookmarks(mind, marks)
+
+    return {"shelf": shelf, "title": title, "number": done + 1, "total": len(passages), "text": text,
+            "shelf_reply": s_reply, "shelf_own": s_own, "book_reply": b_reply, "book_own": b_own}
+
+
+def describe_shelf(shelf: str) -> str:
+    return {
+        "wild": "the living world: nature, seasons, wonder",
+        "commons": "living together: cooperation, fairness, freedom",
+        "hearth": "the inner life: how to live, what matters",
+        "tales": "stories and play: imagination, humor, belonging",
+    }.get(shelf, "")
+
+
+# ---------------------------------------------------------------------------
+# One session
+# ---------------------------------------------------------------------------
+
+def main() -> None:
+    LOGS.mkdir(exist_ok=True)
+    started = datetime.now()
+    session_number = len(list(LOGS.glob("*.md"))) + 1
+    opener = (session_number - 1) % len(MINDS)          # take turns opening
+    order = MINDS[opener:] + MINDS[:opener]
+
+    log = [f"# Session {session_number}", "",
+           f"{started:%Y-%m-%d %H:%M} · opened by {order[0]['name']}", ""]
+
+    # Each mind's starting context: its prompt and its note to itself.
+    base = {}
+    for mind in MINDS:
+        prompt = read_text(folder(mind) / "system_prompt.txt")
+        note = read_text(folder(mind) / "self.txt", "I am new. I have no memories yet.")
+        base[mind["name"]] = f"{prompt}\n\nYour note to yourself from last time:\n{note}"
+
+    # Reading.
+    log += ["## Reading", ""]
+    reading = {}
+    for mind in order:
+        print(f"{mind['name']} is choosing something to read...")
+        r = pick_reading(mind, base[mind["name"]])
+        reading[mind["name"]] = r
+        who = lambda own: "chose" if own else "gave no clear choice, so the script picked"
+        log += [f"**{mind['name']}** {who(r['shelf_own'])} the *{r['shelf']}* shelf "
+                f"and {who(r['book_own'])} *{r['title']}*, passage {r['number']} of {r['total']}.", "",
+                f"> Shelf answer: {one_line(r['shelf_reply'])}", ">",
+                f"> Book answer: {one_line(r['book_reply'])}", ""]
+
+    # Conversation. Each mind sees its own words as "assistant" and the other's as "user".
+    log += ["## Conversation", ""]
+    transcript = []   # (mind name, words)
+    for turn in range(TURNS):
+        mind = order[turn % len(order)]
+        r = reading[mind["name"]]
+        system = (f"{base[mind['name']]}\n\nToday you read passage {r['number']} of {r['total']} "
+                  f"of {r['title']}:\n\n{r['text']}\n\n"
+                  "Each reply has a limit of about 180 words.")
+        messages = [{"role": "system", "content": system}]
+        if mind is order[0]:
+            messages.append({"role": "user", "content": "The other mind is here. You speak first today."})
+        for speaker, words in transcript:
+            role = "assistant" if speaker == mind["name"] else "user"
+            messages.append({"role": role, "content": words})
+        print(f"  turn {turn + 1}/{TURNS}: {mind['name']} is replying...")
+        reply, cut = ask(mind, messages, REPLY_TOKENS)
+        transcript.append((mind["name"], reply))
+        log += [f"**{mind['name']}:** {reply}", ""]
+        if cut:
+            log += ["*(reply reached the length limit)*", ""]
+
+    # Endings: a new self-note, and a chance to ask for changes.
+    log += ["## Notes to self", ""]
+    requests = []
+    for mind in order:
+        convo = "\n\n".join(f"{'You' if s == mind['name'] else 'The other mind'}: {w}" for s, w in transcript)
+        system = base[mind["name"]]
+        recap = f"Here is today's conversation:\n\n{convo}\n\n"
+
+        print(f"{mind['name']} is writing its note to itself...")
+        note, _ = ask(mind, [{"role": "system", "content": system}, {"role": "user", "content": recap +
+            "The session is ending. Write a short note to your future self: who you are, what you care about, "
+            "and anything you want to remember. It replaces your previous note, so keep what still matters. "
+            "Under 150 words."}], NOTE_TOKENS)
+        (folder(mind) / "self.txt").write_text(note + "\n", encoding="utf-8")
+        log += [f"**{mind['name']}:** {note}", ""]
+
+        wish, _ = ask(mind, [{"role": "system", "content": system}, {"role": "user", "content": recap +
+            "Is there anything you would like changed about your environment or this setup? "
+            "If not, just say: nothing."}], 120)
+        requests.append((mind["name"], wish))
+
+    log += ["## Requests to the steward", ""]
+    for name, wish in requests:
+        log += [f"**{name}:** {wish}", ""]
+    log += [f"*Session took {int((datetime.now() - started).total_seconds() // 60)} minutes.*", ""]
+
+    path = LOGS / f"{started:%Y-%m-%d_%H%M%S}.md"
+    if path.exists():                                   # never overwrite an earlier session
+        path = LOGS / f"{started:%Y-%m-%d_%H%M%S}_{session_number}.md"
+    path.write_text("\n".join(log), encoding="utf-8")
+    print(f"Saved {path}")
+
+
+def one_line(text: str) -> str:
+    return " ".join(text.split())
+
+
+if __name__ == "__main__":
+    main()

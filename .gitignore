@@ -1,0 +1,22 @@
+# Secrets: never commit
+.env
+*.token
+*.key
+secrets/
+credentials*
+
+# Private notes that stay off GitHub
+private/
+
+# Python Clutter
+__pycache__/
+*.pyc
+venv/
+.venv/
+
+# Windows clutter
+Thumbs.db
+desktop.ini
+
+# Commit Bloat
+library/

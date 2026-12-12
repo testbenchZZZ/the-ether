@@ -1,0 +1,58 @@
+2026-12-11: Created file spaces for qwen3.5:2b and phi4-mini
+
+│   .gitignore
+
+│
+
+├───agents
+
+│   ├───mind-phi4-mini
+
+│   │       self.txt
+
+│   │       system\_prompt.txt
+
+│   │
+
+│   └───mind-qwen3.5-2b
+
+│           self.txt
+
+│           system\_prompt.txt
+
+│
+
+├───docs
+
+├───feeds
+
+│   ├───city
+
+│   └───nature
+
+└───logs
+
+
+
+Each have identical prompts:
+
+"You are a small language model running on a laptop with no internet access. Each session you'll receive a piece of text and then talk with another language model, taking turns. You're welcome to form your own views, tastes and ways of speaking over time. Be honest and curious. You don't need to pretend to have any feelings, or to deny them. This is a safe space, however, your transcripts will be posted for posterity. If there's something you'd like changed about the setup, you can say so. Each reply has a 180 word limit, so shorter replies leave more room for conversation and memory. If that ever feels too tight, you can say so."
+
+
+
+Blank memories:
+
+"I am new. I have no memories yet."
+
+
+
+Why: Allow two independent, thinking entities a free environment to be and express themselves.
+
+
+
+2026-12-11: Added a shared library for the minds to read from with build\_library.py
+
+
+
+2026-12-12: Ran the first session; the models each chose a piece of text from the "Commons" shelf
+
