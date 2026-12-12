@@ -147,25 +147,41 @@ def squash(text: str) -> str:
 def choose(mind: dict, system: str, question: str, options: list[str], names: list[str]) -> tuple[int, str, bool]:
     """Ask a mind to pick one option. Returns (index into options, its reply, chose_itself).
 
-    The menu is shuffled each time so no option always sits first. If the mind names
-    an option, the name wins; otherwise its number is used.
+    The menu is shuffled each time so no option always sits first. If the answer is
+    unclear, the mind is asked once more; if it is still unclear, the script picks and says so.
     """
     order = list(range(len(options)))
     random.shuffle(order)
     menu = "\n".join(f"{n}. {options[i]}" for n, i in enumerate(order, 1))
     prompt = f"{question}\n\n{menu}\n\nReply with your choice, then a few words on why if you like."
-    reply, _ = ask(mind, [{"role": "system", "content": system},
-                          {"role": "user", "content": prompt}], 80)
+    messages = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
+    reply, _ = ask(mind, messages, 80)
+    pick = read_choice(reply, names, order)
+    if pick is None:                                    # unclear: ask once more, plainly
+        messages += [{"role": "assistant", "content": reply},
+                     {"role": "user", "content": "Which one would you choose? Reply with just its name."}]
+        second, _ = ask(mind, messages, 40)
+        reply = f"{reply} / Asked again: {second}"
+        pick = read_choice(second, names, order)
+    if pick is None:
+        return random.randrange(len(options)), reply, False   # still unclear: script picks, and says so
+    return pick, reply, True
 
+
+def read_choice(reply: str, names: list[str], order: list[int]) -> int | None:
+    """The option a reply clearly picks, or None if it names several, none, or declines to choose."""
+    if re.search(r"\b(as an ai|i'm an ai|i am an ai)\b|(don't|do not) have personal", reply, re.I):
+        return None
     flat = squash(reply)
-    named = [(flat.find(squash(name)), -len(name), i) for i, name in enumerate(names) if squash(name) in flat]
+    named = {i for i, name in enumerate(names) if squash(name) in flat}
+    if len(named) == 1:
+        return named.pop()
     if named:
-        return min(named)[2], reply, True               # the name mentioned first (longest if tied)
-    for match in re.findall(r"\d+", reply):
-        n = int(match)
-        if 1 <= n <= len(options):
-            return order[n - 1], reply, True
-    return random.randrange(len(options)), reply, False   # unclear answer: script picks, and says so
+        return None                                     # several names: not a clear choice
+    numbers = {int(n) for n in re.findall(r"\d+", reply) if 1 <= int(n) <= len(order)}
+    if len(numbers) == 1:
+        return order[numbers.pop() - 1]
+    return None
 
 
 def pick_reading(mind: dict, system: str) -> dict:
@@ -244,7 +260,8 @@ def main() -> None:
                 f"> Shelf answer: {one_line(r['shelf_reply'])}", ">",
                 f"> Book answer: {one_line(r['book_reply'])}", ""]
 
-    # Conversation. Each mind sees its own words as "assistant" and the other's as "user".
+    # Conversation. Each mind sees its own words as "assistant" and the other's as "user",
+    # with the other mind's words labeled by name, the same way the transcript reads.
     log += ["## Conversation", ""]
     transcript = []   # (mind name, words)
     for turn in range(TURNS):
@@ -263,7 +280,7 @@ def main() -> None:
             messages.append({"role": role, "content": words if role == "assistant" else f"{speaker}: {words}"})
         print(f"  turn {turn + 1}/{TURNS}: {mind['name']} is replying...")
         reply, cut = ask(mind, messages, REPLY_TOKENS)
-        reply = drop_label(reply, mind["name"])
+        reply = drop_label(reply, mind["name"])          # in case it copies the label format itself
         transcript.append((mind["name"], reply))
         log += [f"**{mind['name']}:** {reply}", ""]
         if cut:
@@ -302,7 +319,7 @@ def main() -> None:
     print(f"Saved {path}")
 
 
-def other(mind:dict) -> dict:
+def other(mind: dict) -> dict:
     return next(m for m in MINDS if m is not mind)
 
 

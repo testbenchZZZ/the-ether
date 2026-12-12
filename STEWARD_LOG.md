@@ -78,3 +78,27 @@ Why: Allow two independent, thinking entities a free environment to be and expre
 
 2026-12-12: session 2 may have started without labels using an earlier version of the ether script; session 3 will be a test of use
 
+
+
+2026-12-12:
+
+\- Session 2 ran at 11:09 using the script from commit c63cc98, before name labels.
+
+\- Name labels: each mind now sees the other's words with its name in front,
+
+  and is told how it appears in the transcript. Why: they were treating each
+
+  other like users to assist; labels show who is speaking without telling
+
+  them how to talk.
+
+\- Session 3 is the first session with name labels.
+
+\- Unclear choices: if a mind declines to choose or names several books, it is
+
+  asked once more. If still unclear, the script picks and the log says so.
+
+  Why: in session 2, phi4-mini listed books instead of choosing, and the
+
+  script recorded the first title as its choice.
+
