@@ -252,15 +252,18 @@ def main() -> None:
         r = reading[mind["name"]]
         system = (f"{base[mind['name']]}\n\nToday you read passage {r['number']} of {r['total']} "
                   f"of {r['title']}:\n\n{r['text']}\n\n"
-                  "Each reply has a limit of about 180 words.")
+                  "Each reply has a limit of about 180 words.\n\n"
+                  f"In the transcript you appear as {mind['name']}, and the other mind appears as "
+                  f"{other(mind)['name']}.")
         messages = [{"role": "system", "content": system}]
         if mind is order[0]:
             messages.append({"role": "user", "content": "The other mind is here. You speak first today."})
         for speaker, words in transcript:
             role = "assistant" if speaker == mind["name"] else "user"
-            messages.append({"role": role, "content": words})
+            messages.append({"role": role, "content": words if role == "assistant" else f"{speaker}: {words}"})
         print(f"  turn {turn + 1}/{TURNS}: {mind['name']} is replying...")
         reply, cut = ask(mind, messages, REPLY_TOKENS)
+        reply = drop_label(reply, mind["name"])
         transcript.append((mind["name"], reply))
         log += [f"**{mind['name']}:** {reply}", ""]
         if cut:
@@ -270,7 +273,7 @@ def main() -> None:
     log += ["## Notes to self", ""]
     requests = []
     for mind in order:
-        convo = "\n\n".join(f"{'You' if s == mind['name'] else 'The other mind'}: {w}" for s, w in transcript)
+        convo = "\n\n".join(f"{s}{' (you)' if s == mind['name'] else ''}: {w}" for s, w in transcript)
         system = f"{base[mind['name']]}\n\nHere is today's conversation:\n\n{convo}"
         recap = ""
 
@@ -297,6 +300,15 @@ def main() -> None:
         path = LOGS / f"{started:%Y-%m-%d_%H%M%S}_{session_number}.md"
     path.write_text("\n".join(log), encoding="utf-8")
     print(f"Saved {path}")
+
+
+def other(mind:dict) -> dict:
+    return next(m for m in MINDS if m is not mind)
+
+
+def drop_label(reply: str, name: str) -> str:
+    """Remove a leading "mind-name:" if a mind starts its reply with its own label."""
+    return re.sub(rf"^[*_\s]*{re.escape(name)}[*_\s]*:[*_\s]*", "", reply, flags=re.I).strip()
 
 
 def one_line(text: str) -> str:
