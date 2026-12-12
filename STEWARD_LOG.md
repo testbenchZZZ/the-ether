@@ -70,3 +70,11 @@ Why: Allow two independent, thinking entities a free environment to be and expre
 
 \-   Why: so the minds get what they actually choose, and no version of how they see themselves is lost.
 
+
+
+2026-12-12: Updated Ether script and changes are in the commit log
+
+
+
+2026-12-12: session 2 may have started without labels using an earlier version of the ether script; session 3 will be a test of use
+
