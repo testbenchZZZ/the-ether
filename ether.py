@@ -280,11 +280,13 @@ def main() -> None:
             messages.append({"role": role, "content": words if role == "assistant" else f"{speaker}: {words}"})
         print(f"  turn {turn + 1}/{TURNS}: {mind['name']} is replying...")
         reply, cut = ask(mind, messages, REPLY_TOKENS)
-        reply = drop_label(reply, mind["name"])          # in case it copies the label format itself
+        reply, scripted = cut_at_script(reply)
         transcript.append((mind["name"], reply))
         log += [f"**{mind['name']}:** {reply}", ""]
         if cut:
             log += ["*(reply reached the length limit)*", ""]
+        if scripted:
+            log += ["*(reply trimmed where it began writing lines for both minds)*", ""]
 
     # Endings: a new self-note, and a chance to ask for changes.
     log += ["## Notes to self", ""]
@@ -326,6 +328,18 @@ def other(mind: dict) -> dict:
 def drop_label(reply: str, name: str) -> str:
     """Remove a leading "mind-name:" if a mind starts its reply with its own label."""
     return re.sub(rf"^[*_\s]*{re.escape(name)}[*_\s]*:[*_\s]*", "", reply, flags=re.I).strip()
+
+
+def cut_at_script(reply: str) -> tuple[str, bool]:
+    """Keep each mind to its own voice: drop a leading label, and cut the reply where a new line
+    starts with a mind's label (the mind writing a script for both speakers). Returns (reply, was_cut)."""
+    for m in MINDS:
+        reply = drop_label(reply, m["name"])
+    names = "|".join(re.escape(m["name"]) for m in MINDS)
+    found = re.search(rf"\n[*_\s]*({names})[*_\s]*:", reply, flags=re.I)
+    if found:
+        return reply[:found.start()].strip(), True
+    return reply, False
 
 
 def one_line(text: str) -> str:

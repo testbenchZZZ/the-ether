@@ -102,3 +102,9 @@ Why: Allow two independent, thinking entities a free environment to be and expre
 
   script recorded the first title as its choice.
 
+
+
+2026-12-12: Claude made a change to the ether script because models are speaking for each other in session 3
+
+"One fix I'd recommend now, in the updated ether.py: if a mind starts writing lines for the other mind, the script cuts its reply at that point and adds "(reply trimmed where it began writing lines for both minds)" to the log. Each mind then speaks only for itself, and you can see whenever it happens. I tested it on Phi's exact reply from this session."
+
