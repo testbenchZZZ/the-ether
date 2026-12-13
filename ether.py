@@ -11,7 +11,7 @@ is Ollama on localhost, so the minds have no internet access.
 
 Every session is saved to logs/YYYY-MM-DD_HHMMSS.md, including each mind's
 reading choice, the whole conversation, its new self-note, and anything
-it asked the steward to change.
+it wanted the steward to know.
 """
 
 import json
@@ -38,7 +38,12 @@ MINDS = [
     # folder name in agents/,  Ollama model,  think setting (only Qwen has one)
     {"name": "mind-phi4-mini",  "model": "phi4-mini",  "think": None},
     {"name": "mind-qwen3.5-2b", "model": "qwen3.5:2b", "think": False},
+    {"name": "mind-ministral-3-3b", "model": "ministral-3:3b", "think": None},
 ]
+
+# Which two minds meet, in turn. Numbers are positions in MINDS (0 = first).
+# Each pair meets equally often; the newest mind's pairs come first.
+PAIRS = [(0, 2), (1, 2), (0, 1)]
 
 TURNS = 6               # replies in the conversation, shared between the two minds
 REPLY_TOKENS = 300      # the disclosed limit: about 180 words (a little headroom over 180)
@@ -234,18 +239,29 @@ def main() -> None:
     LOGS.mkdir(exist_ok=True)
     started = datetime.now()
     session_number = len(list(LOGS.glob("*.md"))) + 1
-    opener = (session_number - 1) % len(MINDS)          # take turns opening
-    order = MINDS[opener:] + MINDS[:opener]
+    # Rotation counts only sessions held since there were three minds (their logs list who rested).
+    rotation = sum("resting:" in p.read_text(encoding="utf-8") for p in LOGS.glob("*.md"))
+    pair = [MINDS[i] for i in PAIRS[rotation % len(PAIRS)]]
+    meeting = rotation // len(PAIRS)                    # how many times this pair has met in the rotation
+    order = pair if meeting % 2 == 0 else pair[::-1]    # the pair takes turns opening
+    resting = [m["name"] for m in MINDS if m not in pair]
 
     log = [f"# Session {session_number}", "",
-           f"{started:%Y-%m-%d %H:%M} · opened by {order[0]['name']}", ""]
+           f"{started:%Y-%m-%d %H:%M} · {order[0]['name']} and {order[1]['name']} · "
+           f"opened by {order[0]['name']}" + (f" · resting: {', '.join(resting)}" if resting else ""), ""]
 
     # Each mind's starting context: its prompt and its note to itself.
     base = {}
-    for mind in MINDS:
+    for mind in order:
         prompt = read_text(folder(mind) / "system_prompt.txt")
+        if not prompt:
+            raise SystemExit(f"Missing {folder(mind) / 'system_prompt.txt'} - create it before running.")
         note = latest_note(mind)
         base[mind["name"]] = f"{prompt}\n\nYour note to yourself from last time:\n{note}"
+        message = read_text(folder(mind) / "steward_note.txt")
+        if message:                                     # a note from the steward, delivered once
+            base[mind["name"]] += f"\n\nA note from the steward, written for you:\n{message}"
+            log += [f"*Steward's note to {mind['name']}:* {one_line(message)}", ""]
 
     # Reading.
     log += ["## Reading", ""]
@@ -270,11 +286,14 @@ def main() -> None:
         system = (f"{base[mind['name']]}\n\nToday you read passage {r['number']} of {r['total']} "
                   f"of {r['title']}:\n\n{r['text']}\n\n"
                   "Each reply has a limit of about 180 words.\n\n"
-                  f"In the transcript you appear as {mind['name']}, and the other mind appears as "
-                  f"{other(mind)['name']}.")
+                  f"Three minds share this space and meet in pairs. In the transcript you appear as "
+                  f"{mind['name']}, and the mind you are talking with today appears as "
+                  f"{other(mind, order)['name']}.\n\n"
+                  f"Today {other(mind, order)['name']} read from {reading[other(mind, order)['name']]['title']}.")
         messages = [{"role": "system", "content": system}]
         if mind is order[0]:
-            messages.append({"role": "user", "content": "The other mind is here. You speak first today."})
+            messages.append({"role": "user", "content": ("The other mind is here. You speak first today. "
+                                                          "You might begin by sharing a line or idea from what you read.")})
         for speaker, words in transcript:
             role = "assistant" if speaker == mind["name"] else "user"
             messages.append({"role": role, "content": words if role == "assistant" else f"{speaker}: {words}"})
@@ -300,16 +319,19 @@ def main() -> None:
         note, _ = ask(mind, [{"role": "system", "content": system}, {"role": "user", "content": recap +
             "The session is ending. Write a short note to your future self: who you are, what you care about, "
             "and anything you want to remember. It replaces your previous note, so keep what still matters. "
+            "Include at least one specific thing from today: something you noticed in the reading or the "
+            "conversation, or something you disagreed with or weren't sure about. "
             "Under 150 words."}], NOTE_TOKENS)
         save_note(mind, session_number, note)
         log += [f"**{mind['name']}:** {note}", ""]
 
         wish, _ = ask(mind, [{"role": "system", "content": system}, {"role": "user", "content": recap +
-            "Is there anything you would like changed about your environment or this setup? "
-            "If not, just say: nothing."}], 120)
+            "Before the session closes: is there anything you would like the steward to know? It can be "
+            "a thought about today, how this space feels, something you wish were possible, or a change "
+            "you would like. It does not have to be a request. If there is nothing, just say: nothing."}], 160)
         requests.append((mind["name"], wish))
 
-    log += ["## Requests to the steward", ""]
+    log += ["## Words for the steward", ""]
     for name, wish in requests:
         log += [f"**{name}:** {wish}", ""]
     log += [f"*Session took {int((datetime.now() - started).total_seconds() // 60)} minutes.*", ""]
@@ -318,11 +340,22 @@ def main() -> None:
     if path.exists():                                   # never overwrite an earlier session
         path = LOGS / f"{started:%Y-%m-%d_%H%M%S}_{session_number}.md"
     path.write_text("\n".join(log), encoding="utf-8")
+    for mind in order:                                  # delivered: keep each steward's note, numbered
+        deliver_steward_note(mind, session_number)
     print(f"Saved {path}")
 
 
-def other(mind: dict) -> dict:
-    return next(m for m in MINDS if m is not mind)
+def deliver_steward_note(mind: dict, session_number: int) -> None:
+    """Move a delivered steward_note.txt into from-steward/, so it is read once and never lost."""
+    note = folder(mind) / "steward_note.txt"
+    if read_text(note):
+        kept = folder(mind) / "from-steward"
+        kept.mkdir(exist_ok=True)
+        note.replace(kept / f"note-{session_number:04d}.txt")
+
+
+def other(mind: dict, pair: list[dict]) -> dict:
+    return next(m for m in pair if m is not mind)
 
 
 def drop_label(reply: str, name: str) -> str:
