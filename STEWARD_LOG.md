@@ -220,3 +220,11 @@ preservation. It will be delivered in its next session (qwen + ministral).
 
 Note to Ministral, because they responded immediately in their first session.
 
+
+
+2026-12-13:
+
+Updated the ether script to allow for open dialogue rather than require a text to be selected
+
+The script also now allows models to ask and save open questions they have and can revisit.
+

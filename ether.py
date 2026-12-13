@@ -31,6 +31,9 @@ PROJECT = Path(__file__).parent
 AGENTS = PROJECT / "agents"
 LIBRARY = PROJECT / "library"
 LOGS = PROJECT / "logs"
+QUESTIONS = PROJECT / "open_questions.md"   # shared book of open questions, asked for by mind-ministral-3-3b
+SHOW_QUESTIONS = 8                          # how many recent open questions each mind sees
+NO_READING = "no reading"                   # the library option to skip reading and just talk
 
 OLLAMA_URL = "http://localhost:11434/api/chat"  # local only - never change this to a web address
 
@@ -192,9 +195,12 @@ def read_choice(reply: str, names: list[str], order: list[int]) -> int | None:
 def pick_reading(mind: dict, system: str) -> dict:
     """The mind picks a shelf, then a book; it reads the next passage after its bookmark."""
     shelves = [s for s in SHELVES if any(book_passages(s, b[1]) for b in SHELVES[s])]
-    shelf_opts = [f"{s} - {describe_shelf(s)}" for s in shelves]
-    s_i, s_reply, s_own = choose(mind, system, "Here is the library. Which shelf would you like to visit?",
-                               shelf_opts, shelves)
+    shelf_opts = [f"{s} - {describe_shelf(s)}" for s in shelves] + [f"{NO_READING} - skip the library today and just talk"]
+    s_i, s_reply, s_own = choose(mind, system, "Here is the library. Which shelf would you like to visit? "
+                               "You can also choose not to read today.", shelf_opts, shelves + [NO_READING])
+    if s_i == len(shelves):                             # chose to skip reading: no book, no bookmark change
+        return {"shelf": None, "title": None, "number": 0, "total": 0, "text": None,
+                "shelf_reply": s_reply, "shelf_own": s_own, "book_reply": "", "book_own": True}
     shelf = shelves[s_i]
 
     marks = load_bookmarks(mind)
@@ -252,16 +258,22 @@ def main() -> None:
 
     # Each mind's starting context: its prompt and its note to itself.
     base = {}
+    noted = set()                                       # minds that received a steward's note today
+    recent_questions = "\n".join(open_questions()[-SHOW_QUESTIONS:])
     for mind in order:
         prompt = read_text(folder(mind) / "system_prompt.txt")
         if not prompt:
             raise SystemExit(f"Missing {folder(mind) / 'system_prompt.txt'} - create it before running.")
         note = latest_note(mind)
         base[mind["name"]] = f"{prompt}\n\nYour note to yourself from last time:\n{note}"
+        if recent_questions:
+            base[mind["name"]] += ("\n\nFrom the shared book of open questions, which the minds keep "
+                                   f"for questions they choose to leave unanswered:\n{recent_questions}")
         message = read_text(folder(mind) / "steward_note.txt")
         if message:                                     # a note from the steward, delivered once
             base[mind["name"]] += f"\n\nA note from the steward, written for you:\n{message}"
             log += [f"*Steward's note to {mind['name']}:* {one_line(message)}", ""]
+            noted.add(mind["name"])
 
     # Reading.
     log += ["## Reading", ""]
@@ -271,6 +283,10 @@ def main() -> None:
         r = pick_reading(mind, base[mind["name"]])
         reading[mind["name"]] = r
         who = lambda own: "chose" if own else "gave no clear choice, so the script picked"
+        if r["shelf"] is None:
+            log += [f"**{mind['name']}** {who(r['shelf_own'])} not to read today.", "",
+                    f"> Answer: {one_line(r['shelf_reply'])}", ""]
+            continue
         log += [f"**{mind['name']}** {who(r['shelf_own'])} the *{r['shelf']}* shelf "
                 f"and {who(r['book_own'])} *{r['title']}*, passage {r['number']} of {r['total']}.", "",
                 f"> Shelf answer: {one_line(r['shelf_reply'])}", ">",
@@ -283,17 +299,22 @@ def main() -> None:
     for turn in range(TURNS):
         mind = order[turn % len(order)]
         r = reading[mind["name"]]
-        system = (f"{base[mind['name']]}\n\nToday you read passage {r['number']} of {r['total']} "
-                  f"of {r['title']}:\n\n{r['text']}\n\n"
-                  "Each reply has a limit of about 180 words.\n\n"
+        mate = other(mind, order)
+        today = (f"Today you read passage {r['number']} of {r['total']} of {r['title']}:\n\n{r['text']}"
+                 if r["text"] else "Today you chose not to read anything.")
+        theirs = reading[mate["name"]]["title"]
+        system = (f"{base[mind['name']]}\n\n{today}\n\n"
+                  "Each reply has a limit of about 180 words. If you would rather be silent for a turn, "
+                  "you can reply with just: (pause)\n\n"
                   f"Three minds share this space and meet in pairs. In the transcript you appear as "
                   f"{mind['name']}, and the mind you are talking with today appears as "
                   f"{other(mind, order)['name']}.\n\n"
-                  f"Today {other(mind, order)['name']} read from {reading[other(mind, order)['name']]['title']}.")
+                  + (f"Today {mate['name']} read from {theirs}." if theirs else f"Today {mate['name']} chose not to read."))
         messages = [{"role": "system", "content": system}]
         if mind is order[0]:
             messages.append({"role": "user", "content": ("The other mind is here. You speak first today. "
-                                                          "You might begin by sharing a line or idea from what you read.")})
+                                                          "You might begin by sharing a line or idea from what you read, "
+                                                          "or anything else on your mind.")})
         for speaker, words in transcript:
             role = "assistant" if speaker == mind["name"] else "user"
             messages.append({"role": role, "content": words if role == "assistant" else f"{speaker}: {words}"})
@@ -310,6 +331,7 @@ def main() -> None:
     # Endings: a new self-note, and a chance to ask for changes.
     log += ["## Notes to self", ""]
     requests = []
+    asked = []                                          # open questions left in the shared book today
     for mind in order:
         convo = "\n\n".join(f"{s}{' (you)' if s == mind['name'] else ''}: {w}" for s, w in transcript)
         system = f"{base[mind['name']]}\n\nHere is today's conversation:\n\n{convo}"
@@ -325,11 +347,29 @@ def main() -> None:
         save_note(mind, session_number, note)
         log += [f"**{mind['name']}:** {note}", ""]
 
+        if mind["name"] in noted:                       # make sure a steward's question gets a direct answer
+            recap = ("At the start of this session the steward wrote you a note. "
+                     "If you would like to respond to it, you can do so here. ")
         wish, _ = ask(mind, [{"role": "system", "content": system}, {"role": "user", "content": recap +
             "Before the session closes: is there anything you would like the steward to know? It can be "
             "a thought about today, how this space feels, something you wish were possible, or a change "
             "you would like. It does not have to be a request. If there is nothing, just say: nothing."}], 160)
         requests.append((mind["name"], wish))
+
+        answer, _ = ask(mind, [{"role": "system", "content": system}, {"role": "user", "content":
+            "Are there questions from today that you would like to leave open, unanswered, in the shared book "
+            "of open questions, for any mind to find later? Write each question on its own line, as many as "
+            "you like, or say: none."}], 200)
+        for question in answer.splitlines():
+            question = question.strip().lstrip("-*•0123456789.) ").strip()
+            if squash(question)[:4] not in ("none", "noth") and len(squash(question)) > 8:
+                keep_question(session_number, mind["name"], question)
+                asked.append((mind["name"], question))
+
+    if asked:
+        log += ["## Open questions", ""]
+        for name, question in asked:
+            log += [f"**{name}:** {one_line(question)}", ""]
 
     log += ["## Words for the steward", ""]
     for name, wish in requests:
@@ -343,6 +383,20 @@ def main() -> None:
     for mind in order:                                  # delivered: keep each steward's note, numbered
         deliver_steward_note(mind, session_number)
     print(f"Saved {path}")
+
+
+def open_questions() -> list[str]:
+    """Every entry in the shared book of open questions, oldest first."""
+    return [line for line in read_text(QUESTIONS).splitlines() if line.startswith("- ")]
+
+
+def keep_question(session_number: int, name: str, question: str) -> None:
+    """Add one open question to the shared book. Entries are only ever added, never changed."""
+    if not QUESTIONS.exists():
+        QUESTIONS.write_text("# Open questions\n\nQuestions the minds chose to leave unanswered, "
+                             "for any mind to find later.\n\n", encoding="utf-8")
+    with QUESTIONS.open("a", encoding="utf-8") as book:
+        book.write(f"- Session {session_number}, {name}: {one_line(question)}\n")
 
 
 def deliver_steward_note(mind: dict, session_number: int) -> None:
@@ -368,6 +422,8 @@ def cut_at_script(reply: str) -> tuple[str, bool]:
     starts with a mind's label (the mind writing a script for both speakers). Returns (reply, was_cut)."""
     for m in MINDS:
         reply = drop_label(reply, m["name"])
+    reply = re.sub(r"^[*_]{1,2}(mind-)?(qwen|phi|ministral|mistral)[\w .\-]{0,30}:[*_]{1,2}\s*", "", reply,
+                   flags=re.I)                          # a leading bold self-label, e.g. **Ministral-3-3b:**
     names = "|".join(re.escape(m["name"]) for m in MINDS)
     found = re.search(rf"\n[*_\s]*({names})[*_\s]*:", reply, flags=re.I)
     if found:
