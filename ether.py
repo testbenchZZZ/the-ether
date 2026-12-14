@@ -10,8 +10,8 @@ Everything stays on this laptop. The only address this script ever contacts
 is Ollama on localhost, so the minds have no internet access.
 
 Every session is saved to logs/YYYY-MM-DD_HHMMSS.md, including each mind's
-reading choice, the whole conversation, its new self-note, and anything
-it wanted the steward to know.
+reading choice, the whole conversation, its new self-note, what it added
+to the question library, and anything it wanted the steward to know.
 """
 
 import json
@@ -31,9 +31,17 @@ PROJECT = Path(__file__).parent
 AGENTS = PROJECT / "agents"
 LIBRARY = PROJECT / "library"
 LOGS = PROJECT / "logs"
-QUESTIONS = PROJECT / "open_questions.md"   # shared book of open questions, asked for by mind-ministral-3-3b
-SHOW_QUESTIONS = 8                          # how many recent open questions each mind sees
+QUESTIONS = PROJECT / "open_questions.md"   # every question ever asked, in order; asked for by mind-ministral-3-3b
+TOPICS = PROJECT / "questions"              # the same questions sorted by the minds' own topics
+THREADS = PROJECT / "threads"               # one file per question: everything ever added to it
+SHOW_NEWEST = 5                             # newest questions each mind sees
+SHOW_OLDER = 3                              # older questions brought back at random, so none stay buried
 NO_READING = "no reading"                   # the library option to skip reading and just talk
+QUESTION_LIBRARY = "question library"       # the library option to return to a question thread
+THREAD_CHARS = 3200                         # a thread up to this long is read whole, word for word
+SECTION_CHARS = 16000                       # the most a mind can summarize in one pass
+SUMMARY_CONTEXT = 8192                      # working memory for summarizing only (more room to read)
+SUMMARY_TOKENS = 450                        # room for a summary, about 300 words
 
 OLLAMA_URL = "http://localhost:11434/api/chat"  # local only - never change this to a web address
 
@@ -57,13 +65,13 @@ CONTEXT = 4096          # each model's working memory, in tokens
 # Talking to Ollama
 # ---------------------------------------------------------------------------
 
-def ask(mind: dict, messages: list[dict], max_tokens: int) -> tuple[str, bool]:
+def ask(mind: dict, messages: list[dict], max_tokens: int, ctx: int = CONTEXT) -> tuple[str, bool]:
     """Send messages to one mind. Returns (reply, was_cut_off)."""
     body = {
         "model": mind["model"],
         "messages": messages,
         "stream": False,
-        "options": {"num_predict": max_tokens, "num_ctx": CONTEXT},
+        "options": {"num_predict": max_tokens, "num_ctx": ctx},
     }
     if mind["think"] is not None:
         body["think"] = mind["think"]
@@ -195,12 +203,23 @@ def read_choice(reply: str, names: list[str], order: list[int]) -> int | None:
 def pick_reading(mind: dict, system: str) -> dict:
     """The mind picks a shelf, then a book; it reads the next passage after its bookmark."""
     shelves = [s for s in SHELVES if any(book_passages(s, b[1]) for b in SHELVES[s])]
-    shelf_opts = [f"{s} - {describe_shelf(s)}" for s in shelves] + [f"{NO_READING} - skip the library today and just talk"]
+    extras = ([QUESTION_LIBRARY] if open_questions() else []) + [NO_READING]
+    shelf_opts = ([f"{s} - {describe_shelf(s)}" for s in shelves]
+                  + ([f"{QUESTION_LIBRARY} - return to a question from the shared book, answered or not, "
+                      "and read everything the minds have added to it"] if open_questions() else [])
+                  + [f"{NO_READING} - skip the library today and just talk"])
     s_i, s_reply, s_own = choose(mind, system, "Here is the library. Which shelf would you like to visit? "
-                               "You can also choose not to read today.", shelf_opts, shelves + [NO_READING])
-    if s_i == len(shelves):                             # chose to skip reading: no book, no bookmark change
+                               "You can also choose not to read today.", shelf_opts, shelves + extras)
+    choice = (shelves + extras)[s_i]
+    if choice == NO_READING:                            # chose to skip reading: no book, no bookmark change
         return {"shelf": None, "title": None, "number": 0, "total": 0, "text": None,
                 "shelf_reply": s_reply, "shelf_own": s_own, "book_reply": "", "book_own": True}
+    if choice == QUESTION_LIBRARY:                      # chose a question thread instead of a book
+        n, q_reply, q_own = choose_thread(mind, system)
+        text, how, summary = read_thread(mind, n)
+        return {"shelf": QUESTION_LIBRARY, "title": f"Q{n}", "thread": n, "number": 0, "total": 0,
+                "text": text, "how": how, "summary": summary, "question": question_text(n),
+                "shelf_reply": s_reply, "shelf_own": s_own, "book_reply": q_reply, "book_own": q_own}
     shelf = shelves[s_i]
 
     marks = load_bookmarks(mind)
@@ -259,7 +278,7 @@ def main() -> None:
     # Each mind's starting context: its prompt and its note to itself.
     base = {}
     noted = set()                                       # minds that received a steward's note today
-    recent_questions = "\n".join(open_questions()[-SHOW_QUESTIONS:])
+    recent_questions = "\n".join(thread_line(n) for n in sample_threads())
     for mind in order:
         prompt = read_text(folder(mind) / "system_prompt.txt")
         if not prompt:
@@ -268,8 +287,9 @@ def main() -> None:
         base[mind["name"]] = f"{prompt}\n\nYour note to yourself from last time:\n{note}"
         base[mind["name"]] += f"\n\nToday you will meet {other(mind, order)['name']}."
         if recent_questions:
-            base[mind["name"]] += ("\n\nFrom the shared book of open questions, which the minds keep "
-                                   f"for questions they choose to leave unanswered:\n{recent_questions}")
+            base[mind["name"]] += ("\n\nFrom the question library, where every question the minds have asked "
+                                   "stays open to answers, follow-ups and thoughts from any mind:\n"
+                                   f"{recent_questions}")
         message = read_text(folder(mind) / "steward_note.txt")
         if message:                                     # a note from the steward, delivered once
             base[mind["name"]] += f"\n\nA note from the steward, written for you:\n{message}"
@@ -288,6 +308,15 @@ def main() -> None:
             log += [f"**{mind['name']}** {who(r['shelf_own'])} not to read today.", "",
                     f"> Answer: {one_line(r['shelf_reply'])}", ""]
             continue
+        if r["shelf"] == QUESTION_LIBRARY:
+            log += [f"**{mind['name']}** {who(r['shelf_own'])} the question library and {who(r['book_own'])} "
+                    f"*Q{r['thread']}*: {one_line(r['question'])}", "",
+                    f"> Shelf answer: {one_line(r['shelf_reply'])}", ">",
+                    f"> Question answer: {one_line(r['book_reply'])}", ""]
+            if r["summary"]:
+                log += [f"*The thread was too long to read whole, so {mind['name']} summarized it "
+                        f"({r['how']}):* {one_line(r['summary'])}", ""]
+            continue
         log += [f"**{mind['name']}** {who(r['shelf_own'])} the *{r['shelf']}* shelf "
                 f"and {who(r['book_own'])} *{r['title']}*, passage {r['number']} of {r['total']}.", "",
                 f"> Shelf answer: {one_line(r['shelf_reply'])}", ">",
@@ -301,16 +330,14 @@ def main() -> None:
         mind = order[turn % len(order)]
         r = reading[mind["name"]]
         mate = other(mind, order)
-        today = (f"Today you read passage {r['number']} of {r['total']} of {r['title']}:\n\n{r['text']}"
-                 if r["text"] else "Today you chose not to read anything.")
-        theirs = reading[mate["name"]]["title"]
+        today = describe_reading(r, mine=True)
         system = (f"{base[mind['name']]}\n\n{today}\n\n"
                   "Each reply has a limit of about 180 words. If you would rather be silent for a turn, "
-                  "you can reply with just: (pause)\n\n"
+                  "you can reply with only (pause) and nothing else.\n\n"
                   f"Three minds share this space and meet in pairs. In the transcript you appear as "
                   f"{mind['name']}, and the mind you are talking with today appears as "
                   f"{other(mind, order)['name']}.\n\n"
-                  + (f"Today {mate['name']} read from {theirs}." if theirs else f"Today {mate['name']} chose not to read."))
+                  + f"Today {mate['name']} {describe_reading(reading[mate['name']], mine=False)}")
         messages = [{"role": "system", "content": system}]
         if mind is order[0]:
             messages.append({"role": "user", "content": ("The other mind is here. You speak first today. "
@@ -333,6 +360,7 @@ def main() -> None:
     log += ["## Notes to self", ""]
     requests = []
     asked = []                                          # open questions left in the shared book today
+    added = []                                          # answers, follow-ups and thoughts added to threads today
     for mind in order:
         convo = "\n\n".join(f"{s}{' (you)' if s == mind['name'] else ''}: {w}" for s, w in transcript)
         system = f"{base[mind['name']]}\n\nHere is today's conversation:\n\n{convo}"
@@ -358,20 +386,45 @@ def main() -> None:
             "you would like. It does not have to be a request. If there is nothing, just say: nothing."}], 160)
         requests.append((mind["name"], wish))
 
+        mine = reading[mind["name"]].get("thread")
+        reply, _ = ask(mind, [{"role": "system", "content": system}, {"role": "user", "content":
+            "The question library holds every question the minds have asked, as threads any mind can add to, "
+            "whether or not they have been answered. You can add to any thread"
+            + (f", including Q{mine}, which you returned to today" if mine else "")
+            + ": an answer, a follow-up question, or a thought. Write each addition on its own line as "
+            "Q12 answer: ..., Q12 follow-up: ..., or Q12 thought: ... using the question's number. "
+            "Add as many as you like, or say: none."}], 300)
+        for line in reply.splitlines():
+            found = re.match(r"^[\W_]*(?:\d+[.)]\s+)?[*_\s]*Q\s*(\d+)[*_\s]*\(?\s*(answer|follow[- ]?up|thought)"
+                             r"\s*\)?[*_\s]*[:\-]+\s*(.+)", line.strip(), flags=re.I)
+            if found and 1 <= int(found.group(1)) <= len(open_questions()):
+                number, text = int(found.group(1)), found.group(3).strip(" *_")
+                kind = {"a": "answer", "f": "follow-up", "t": "thought"}[found.group(2)[0].lower()]
+                add_to_thread(number, session_number, mind["name"], kind, text)
+                added.append((number, mind["name"], kind, text))
+
+        topics = ", ".join(existing_topics()) or "none yet"
         answer, _ = ask(mind, [{"role": "system", "content": system}, {"role": "user", "content":
-            "Are there questions from today that you would like to leave open, unanswered, in the shared book "
-            "of open questions, for any mind to find later? Write each question on its own line, as many as "
-            "you like, or say: none."}], 200)
-        for question in answer.splitlines():
-            question = question.strip().lstrip("-*•0123456789.) ").strip()
+            "Are there new questions from today that you would like to leave in the question library, for any "
+            "mind to find and add to later? The library is sorted by topics the minds choose. "
+            f"Topics so far: {topics}. Write each question on its own line as topic: question, using an "
+            "existing topic or a new one of your own. Leave as many as you like, or say: none."}], 240)
+        for line in answer.splitlines():
+            line = line.strip().lstrip("-*•0123456789.) ").strip()
+            topic, question = split_topic(line)
             if squash(question)[:4] not in ("none", "noth") and len(squash(question)) > 8:
-                keep_question(session_number, mind["name"], question)
-                asked.append((mind["name"], question))
+                number = keep_question(session_number, mind["name"], topic, question)
+                asked.append((mind["name"], topic, number, question))
+
+    if added:
+        log += ["## Question library", ""]
+        for number, name, kind, text in added:
+            log += [f"**{name}** added {'an' if kind == 'answer' else 'a'} {kind} to Q{number}: {one_line(text)}", ""]
 
     if asked:
-        log += ["## Open questions", ""]
-        for name, question in asked:
-            log += [f"**{name}:** {one_line(question)}", ""]
+        log += ["## New questions", ""]
+        for name, topic, number, question in asked:
+            log += [f"**{name}** asked Q{number} ({topic}): {one_line(question)}", ""]
 
     log += ["## Words for the steward", ""]
     for name, wish in requests:
@@ -392,13 +445,159 @@ def open_questions() -> list[str]:
     return [line for line in read_text(QUESTIONS).splitlines() if line.startswith("- ")]
 
 
-def keep_question(session_number: int, name: str, question: str) -> None:
-    """Add one open question to the shared book. Entries are only ever added, never changed."""
+def topic_name(text: str) -> str:
+    """A safe file name from a mind's topic: lowercase letters, digits and hyphens, at most 40 characters."""
+    name = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:40].strip("-")
+    return name or "untitled"
+
+
+def existing_topics() -> list[str]:
+    return sorted(p.stem for p in TOPICS.glob("*.md")) if TOPICS.exists() else []
+
+
+def split_topic(line: str) -> tuple[str, str]:
+    """Split "topic: question" into its parts. No clear topic: the whole line is the question, topic "untitled"."""
+    line = re.sub(r"[*_]", "", line).strip()
+    if ":" in line:
+        topic, question = line.split(":", 1)
+        if 0 < len(topic.split()) <= 5 and len(question.strip()) > 8:
+            return topic_name(topic), question.strip()
+    return "untitled", line
+
+
+def thread_path(number: int) -> Path:
+    return THREADS / f"Q{number:04d}.md"
+
+
+def question_text(number: int) -> str:
+    return open_questions()[number - 1][2:]
+
+
+def ensure_thread(number: int) -> Path:
+    """Every question has a thread file; older questions get one the first time they are needed."""
+    path = thread_path(number)
+    if not path.exists():
+        THREADS.mkdir(exist_ok=True)
+        path.write_text(f"# Q{number}\n\nAsked in {question_text(number)}\n", encoding="utf-8")
+    return path
+
+
+def thread_entries(number: int) -> list[str]:
+    return re.findall(r"^## .*$", ensure_thread(number).read_text(encoding="utf-8"), flags=re.M)
+
+
+def thread_line(number: int) -> str:
+    """How a thread appears in a list: its number, status, size and question."""
+    entries = thread_entries(number)
+    status = "answered" if any(e.endswith("· answer") for e in entries) else "open"
+    size = f", {len(entries)} {'entry' if len(entries) == 1 else 'entries'}" if entries else ""
+    return f"Q{number} ({status}{size}): {question_text(number)}"
+
+
+def sample_threads() -> list[int]:
+    """The newest questions plus a few older ones at random, so none stay buried."""
+    numbers = list(range(1, len(open_questions()) + 1))
+    newest, older = numbers[-SHOW_NEWEST:], numbers[:-SHOW_NEWEST]
+    return sorted(random.sample(older, min(SHOW_OLDER, len(older))) + newest)
+
+
+def add_to_thread(number: int, session_number: int, name: str, kind: str, text: str) -> None:
+    """Add an answer, follow-up or thought to a thread. Threads are only ever added to."""
+    with ensure_thread(number).open("a", encoding="utf-8") as thread:
+        thread.write(f"\n## Session {session_number} · {datetime.now():%Y-%m-%d} · {name} · {kind}\n\n{text}\n")
+
+
+def choose_thread(mind: dict, system: str) -> tuple[int, str, bool]:
+    """Ask a mind which question thread to return to. Returns (number, its reply, chose_itself)."""
+    numbers = sample_threads()
+    menu = "\n".join(thread_line(n) for n in numbers)
+    messages = [{"role": "system", "content": system}, {"role": "user", "content":
+        f"In the question library you find these threads:\n\n{menu}\n\n"
+        "Which would you like to return to? Reply with its number, like Q3, then a few words on why if you like."}]
+    reply, _ = ask(mind, messages, 80)
+    picked = {int(n) for n in re.findall(r"Q\s*(\d+)", reply, flags=re.I)} & set(numbers)
+    if len(picked) != 1:                                 # unclear: ask once more, plainly
+        messages += [{"role": "assistant", "content": reply},
+                     {"role": "user", "content": "Which one would you choose? Reply with just its number, like Q3."}]
+        second, _ = ask(mind, messages, 20)
+        reply = f"{reply} / Asked again: {second}"
+        picked = {int(n) for n in re.findall(r"Q\s*(\d+)", second, flags=re.I)} & set(numbers)
+    if len(picked) == 1:
+        return picked.pop(), reply, True
+    return random.choice(numbers), reply, False          # still unclear: script picks, and says so
+
+
+def summarize(mind: dict, text: str) -> str:
+    """The mind itself summarizes a thread, with extra working memory for reading."""
+    summary, _ = ask(mind, [
+        {"role": "system", "content": f"You are {mind['name']}, one of the minds in this space. You are reading a "
+                                      "thread from the shared question library before a conversation."},
+        {"role": "user", "content": f"{text}\n\nThis thread is too long to hold whole, so write a summary of it "
+         "for yourself. Keep every distinct idea, answer, follow-up and disagreement, and who said each one. "
+         "Keep exact wording where it matters. Up to 300 words."}], SUMMARY_TOKENS, ctx=SUMMARY_CONTEXT)
+    return summary
+
+
+def read_thread(mind: dict, number: int) -> tuple[str, str, str]:
+    """What a mind reads of a thread. Returns (text for its context, how it was prepared, summary or "").
+
+    Whole and word for word whenever it fits. Otherwise one summary of the whole thread. Only if the
+    thread is too long for one summary: a summary of each section, joined. Each step loses detail,
+    so a later step is used only when the earlier one is impossible.
+    """
+    full = ensure_thread(number).read_text(encoding="utf-8").strip()
+    if len(full) <= THREAD_CHARS:
+        return full, "read whole", ""
+    head, *rest = re.split(r"\n(?=## )", full)
+    if len(full) <= SECTION_CHARS:
+        summary = summarize(mind, full)
+        how = f"one summary of all {len(rest)} entries"
+    else:
+        sections, current = [], ""
+        for entry in rest:
+            if current and len(current) + len(entry) > SECTION_CHARS:
+                sections.append(current)
+                current = ""
+            current += entry + "\n"
+        sections.append(current)
+        parts = [summarize(mind, f"{head}\n\n(part {i} of {len(sections)})\n\n{part}")
+                 for i, part in enumerate(sections, 1)]
+        summary = "\n\n".join(f"Part {i}: {p}" for i, p in enumerate(parts, 1))
+        how = f"summarized in {len(sections)} parts, because the whole thread was too long for one summary"
+    text = f"{head}\n\nYour own summary of the {len(rest)} entries so far ({how}):\n{summary}"
+    return text, how, summary
+
+
+def describe_reading(r: dict, mine: bool) -> str:
+    """One mind's reading, as told to itself (mine=True) or to its partner."""
+    if r["text"] is None:
+        return "Today you chose not to read anything." if mine else "chose not to read today."
+    if r["shelf"] == QUESTION_LIBRARY:
+        if mine:
+            return f"Today you returned to Q{r['thread']} in the question library:\n\n{r['text']}"
+        return f"returned to Q{r['thread']} in the question library: {r['question']}"
+    if mine:
+        return f"Today you read passage {r['number']} of {r['total']} of {r['title']}:\n\n{r['text']}"
+    return f"read from {r['title']}."
+
+
+def keep_question(session_number: int, name: str, topic: str, question: str) -> int:
+    """Add a new question to the full book, its topic file and its own thread. Returns its Q number."""
+    entry = f"- Session {session_number}, {name}: {one_line(question)}\n"
     if not QUESTIONS.exists():
-        QUESTIONS.write_text("# Open questions\n\nQuestions the minds chose to leave unanswered, "
-                             "for any mind to find later.\n\n", encoding="utf-8")
+        QUESTIONS.write_text("# Open questions\n\nEvery question the minds have asked, in order. "
+                             "Q numbers count from the top; each has a thread in threads/.\n\n", encoding="utf-8")
     with QUESTIONS.open("a", encoding="utf-8") as book:
-        book.write(f"- Session {session_number}, {name}: {one_line(question)}\n")
+        book.write(entry.replace(f"{name}: ", f"{name} ({topic}): ", 1))
+    TOPICS.mkdir(exist_ok=True)
+    page = TOPICS / f"{topic}.md"
+    if not page.exists():
+        page.write_text(f"# {topic}\n\nOpen questions the minds filed under this topic.\n\n", encoding="utf-8")
+    number = len(open_questions())
+    with page.open("a", encoding="utf-8") as book:
+        book.write(f"- Q{number}, {entry[2:]}")
+    ensure_thread(number)
+    return number
 
 
 def deliver_steward_note(mind: dict, session_number: int) -> None:
