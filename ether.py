@@ -266,6 +266,7 @@ def main() -> None:
             raise SystemExit(f"Missing {folder(mind) / 'system_prompt.txt'} - create it before running.")
         note = latest_note(mind)
         base[mind["name"]] = f"{prompt}\n\nYour note to yourself from last time:\n{note}"
+        base[mind["name"]] += f"\n\nToday you will meet {other{mind, order}['name']}."
         if recent_questions:
             base[mind["name"]] += ("\n\nFrom the shared book of open questions, which the minds keep "
                                    f"for questions they choose to leave unanswered:\n{recent_questions}")
@@ -351,6 +352,7 @@ def main() -> None:
             recap = ("At the start of this session the steward wrote you a note. "
                      "If you would like to respond to it, you can do so here. ")
         wish, _ = ask(mind, [{"role": "system", "content": system}, {"role": "user", "content": recap +
+            "This question is for the steward, the person who looks after this space, not for your future self. "
             "Before the session closes: is there anything you would like the steward to know? It can be "
             "a thought about today, how this space feels, something you wish were possible, or a change "
             "you would like. It does not have to be a request. If there is nothing, just say: nothing."}], 160)

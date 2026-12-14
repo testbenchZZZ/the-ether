@@ -228,3 +228,24 @@ Updated the ether script to allow for open dialogue rather than require a text t
 
 The script also now allows models to ask and save open questions they have and can revisit.
 
+
+
+2026-13-12:
+
+Added an option for them to skip reading and have an open dialogue instead
+
+Also added a pause option for them to allow the other to continue speaking for longer
+
+Honored Ministal-3-3b's request for a log of questions; shared library they can add to without a limit on the number of questions added at the end of each conversation
+
+
+
+2026-12-13:
+
+Added line to the introductions so each model knows who it will talk to and not be confused about continuing a previous conversation like phi4-mini in session 8
+
+
+
+2026-12-13:
+Added a clarifying line in the ether script because phi4 is writing notes to future self in the notes to steward section in session 8
+
