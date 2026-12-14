@@ -266,7 +266,7 @@ def main() -> None:
             raise SystemExit(f"Missing {folder(mind) / 'system_prompt.txt'} - create it before running.")
         note = latest_note(mind)
         base[mind["name"]] = f"{prompt}\n\nYour note to yourself from last time:\n{note}"
-        base[mind["name"]] += f"\n\nToday you will meet {other{mind, order}['name']}."
+        base[mind["name"]] += f"\n\nToday you will meet {other(mind, order)['name']}."
         if recent_questions:
             base[mind["name"]] += ("\n\nFrom the shared book of open questions, which the minds keep "
                                    f"for questions they choose to leave unanswered:\n{recent_questions}")
