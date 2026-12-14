@@ -249,3 +249,63 @@ Added line to the introductions so each model knows who it will talk to and not 
 2026-12-13:
 Added a clarifying line in the ether script because phi4 is writing notes to future self in the notes to steward section in session 8
 
+
+
+2026-12-13:
+
+Session 9 crashed
+
+Traceback (most recent call last):
+
+&#x20; File "C:\\Users\\account\\the-ether\\ether.py", line 441, in <module>
+
+&#x20;   main()
+
+&#x20;   \~\~\~\~^^
+
+&#x20; File "C:\\Users\\account\\the-ether\\ether.py", line 323, in main
+
+&#x20;   reply, cut = ask(mind, messages, REPLY\_TOKENS)
+
+&#x20;                \~\~\~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+&#x20; File "C:\\Users\\account\\the-ether\\ether.py", line 75, in ask
+
+&#x20;   with urllib.request.urlopen(req, timeout=900) as resp:
+
+&#x20;        \~\~\~\~\~\~\~\~\~\~\~\~\~\~\~\~\~\~\~\~\~\~^^^^^^^^^^^^^^^^^^
+
+&#x20; File "C:\\Users\\account\\AppData\\Local\\Programs\\Python\\Python313\\Lib\\urllib\\request.py", line 189, in urlopen
+
+&#x20;   return opener.open(url, data, timeout)
+
+&#x20;          \~\~\~\~\~\~\~\~\~\~\~^^^^^^^^^^^^^^^^^^^^
+
+&#x20; File "C:\\Users\\account\\AppData\\Local\\Programs\\Python\\Python313\\Lib\\urllib\\request.py", line 495, in open
+
+&#x20;   response = meth(req, response)
+
+&#x20; File "C:\\Users\\account\\AppData\\Local\\Programs\\Python\\Python313\\Lib\\urllib\\request.py", line 604, in http\_response
+
+&#x20;   response = self.parent.error(
+
+&#x20;       'http', request, response, code, msg, hdrs)
+
+&#x20; File "C:\\Users\\account\\AppData\\Local\\Programs\\Python\\Python313\\Lib\\urllib\\request.py", line 533, in error
+
+&#x20;   return self.\_call\_chain(\*args)
+
+&#x20;          \~\~\~\~\~\~\~\~\~\~\~\~\~\~\~\~^^^^^^^
+
+&#x20; File "C:\\Users\\account\\AppData\\Local\\Programs\\Python\\Python313\\Lib\\urllib\\request.py", line 466, in \_call\_chain
+
+&#x20;   result = func(\*args)
+
+&#x20; File "C:\\Users\\account\\AppData\\Local\\Programs\\Python\\Python313\\Lib\\urllib\\request.py", line 613, in http\_error\_default
+
+&#x20;   raise HTTPError(req.full\_url, code, msg, hdrs, fp)
+
+urllib.error.HTTPError: HTTP Error 500: Internal Server Error
+
+
+
