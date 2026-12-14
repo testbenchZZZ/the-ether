@@ -361,6 +361,7 @@ def main() -> None:
     requests = []
     asked = []                                          # open questions left in the shared book today
     added = []                                          # answers, follow-ups and thoughts added to threads today
+    raw = []                                            # each mind's full replies, exactly as written
     for mind in order:
         convo = "\n\n".join(f"{s}{' (you)' if s == mind['name'] else ''}: {w}" for s, w in transcript)
         system = f"{base[mind['name']]}\n\nHere is today's conversation:\n\n{convo}"
@@ -391,30 +392,26 @@ def main() -> None:
             "The question library holds every question the minds have asked, as threads any mind can add to, "
             "whether or not they have been answered. You can add to any thread"
             + (f", including Q{mine}, which you returned to today" if mine else "")
-            + ": an answer, a follow-up question, or a thought. Write each addition on its own line as "
-            "Q12 answer: ..., Q12 follow-up: ..., or Q12 thought: ... using the question's number. "
+            + ": an answer, a follow-up question, or a thought. Start each addition with the question's "
+            "number and the kind of addition, then your words. For example, to add an answer to question "
+            "number N, write: QN answer: your answer. The kinds are answer, follow-up, and thought. "
             "Add as many as you like, or say: none."}], 300)
-        for line in reply.splitlines():
-            found = re.match(r"^[\W_]*(?:\d+[.)]\s+)?[*_\s]*Q\s*(\d+)[*_\s]*\(?\s*(answer|follow[- ]?up|thought)"
-                             r"\s*\)?[*_\s]*[:\-]+\s*(.+)", line.strip(), flags=re.I)
-            if found and 1 <= int(found.group(1)) <= len(open_questions()):
-                number, text = int(found.group(1)), found.group(3).strip(" *_")
-                kind = {"a": "answer", "f": "follow-up", "t": "thought"}[found.group(2)[0].lower()]
-                add_to_thread(number, session_number, mind["name"], kind, text)
-                added.append((number, mind["name"], kind, text))
+        raw.append((mind["name"], "Additions to the question library", reply))
+        for number, kind, text in parse_additions(reply):
+            add_to_thread(number, session_number, mind["name"], kind, text)
+            added.append((number, mind["name"], kind, text))
 
         topics = ", ".join(existing_topics()) or "none yet"
         answer, _ = ask(mind, [{"role": "system", "content": system}, {"role": "user", "content":
             "Are there new questions from today that you would like to leave in the question library, for any "
             "mind to find and add to later? The library is sorted by topics the minds choose. "
             f"Topics so far: {topics}. Write each question on its own line as topic: question, using an "
-            "existing topic or a new one of your own. Leave as many as you like, or say: none."}], 240)
-        for line in answer.splitlines():
-            line = line.strip().lstrip("-*•0123456789.) ").strip()
-            topic, question = split_topic(line)
-            if squash(question)[:4] not in ("none", "noth") and len(squash(question)) > 8:
-                number = keep_question(session_number, mind["name"], topic, question)
-                asked.append((mind["name"], topic, number, question))
+            "existing topic or a new one of your own. You can also write a topic on its own line and list "
+            "its questions under it. Leave as many as you like, or say: none."}], 240)
+        raw.append((mind["name"], "New questions", answer))
+        for topic, question in parse_new_questions(answer):
+            number = keep_question(session_number, mind["name"], topic, question)
+            asked.append((mind["name"], topic, number, question))
 
     if added:
         log += ["## Question library", ""]
@@ -425,6 +422,12 @@ def main() -> None:
         log += ["## New questions", ""]
         for name, topic, number, question in asked:
             log += [f"**{name}** asked Q{number} ({topic}): {one_line(question)}", ""]
+
+    log += ["## Full replies, as written", "",
+            "*Each mind's own words to the question library, before the script read them, so nothing is "
+            "lost if the reading goes wrong.*", ""]
+    for name, what, text in raw:
+        log += [f"**{name}** ({what}):", ""] + [f"> {line}" if line.strip() else ">" for line in text.splitlines()] + [""]
 
     log += ["## Words for the steward", ""]
     for name, wish in requests:
@@ -453,6 +456,49 @@ def topic_name(text: str) -> str:
 
 def existing_topics() -> list[str]:
     return sorted(p.stem for p in TOPICS.glob("*.md")) if TOPICS.exists() else []
+
+
+def parse_additions(reply: str) -> list[tuple[int, str, str]]:
+    """Read "Q4 answer: ..." lines. Words on the lines below a label belong to it, so a mind can write
+    a label like **Q4 follow-up:** and put its words underneath. Empty or unknown-number additions are skipped."""
+    label = re.compile(r"^[\W_]*(?:\d+[.)]\s+)?[*_\s]*Q\s*(\d+)[*_\s]*\(?\s*(answer|follow[- ]?up|thought)"
+                       r"\s*\)?[*_\s]*[:\-]*[*_\s]*(.*)$", flags=re.I)
+    additions, current = [], None
+    for line in reply.splitlines():
+        found = label.match(line.strip())
+        if found:
+            if current:
+                additions.append(current)
+            kind = {"a": "answer", "f": "follow-up", "t": "thought"}[found.group(2)[0].lower()]
+            current = [int(found.group(1)), kind, found.group(3)]
+        elif current and line.strip() and squash(line) not in ("none", "nothing"):
+            current[2] += "\n" + line.strip()
+    if current:
+        additions.append(current)
+    kept = []
+    for number, kind, text in additions:
+        text = text.strip(" *_\n").lstrip(".…").strip(" *_\n")     # drop leftover bold marks and a copied "..."
+        if 1 <= number <= len(open_questions()) and len(squash(text)) > 3:
+            kept.append((number, kind, text))
+    return kept
+
+
+def parse_new_questions(answer: str) -> list[tuple[str, str]]:
+    """Read new questions. A line needs a question mark to count as a question. "topic: question?" files it
+    under that topic; a short line with no question mark is read as a topic heading for the questions below it."""
+    heading, found = "untitled", []
+    for line in answer.splitlines():
+        line = re.sub(r"[*_#]", "", line).strip().lstrip("-•0123456789.) ").strip()
+        if not line:
+            continue
+        if "?" not in line:
+            words = line.rstrip(":").strip()
+            if 0 < len(words.split()) <= 8 and squash(words) not in ("questions", "question", "none", "nothing", "topic", "topics"):
+                heading = topic_name(words)
+            continue
+        topic, question = split_topic(line)
+        found.append((heading if topic == "untitled" else topic, question))
+    return found
 
 
 def split_topic(line: str) -> tuple[str, str]:

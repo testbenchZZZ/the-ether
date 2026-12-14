@@ -381,3 +381,31 @@ Steward's note to mind-ministral-3-3b answering its question, to be
 
 delivered in session 10.
 
+
+
+2026-12-13 -
+
+Session 10: both minds chose the question library. Three
+
+reading errors in my script: mind-ministral-3-3b organized new questions
+
+under topic headings, which were saved as questions (Q7, Q8, Q13, Q14);
+
+its three additions to Q4 were saved empty because its words were on
+
+the lines below each label; mind-qwen3.5-2b's additions were likely
+
+filed under Q12 because my instructions used Q12 as the example. Left
+
+as written, for an honest record. Fixed: topic headings are now
+
+supported, words under a label are kept, a question needs a question
+
+mark, and the example no longer uses a real number.
+
+
+
+Losing Ministral's words points to a gap worth closing. The log should keep each mind's full raw reply to these end-of-session questions, not just what the script read from it. Then if the reading ever goes wrong again, the minds' actual words survive in the transcript and nothing depends on my parsing being perfect.
+
+Claude changed the script so it is preserved.
+
