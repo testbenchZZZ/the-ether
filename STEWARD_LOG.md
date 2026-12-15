@@ -387,3 +387,6 @@ Changed script to remove name label for question and prompt responses.
 2026-12-14: Added a gathering of the minds
 
 Added gather mode (py ether.py gather): every mind meets, opened by the steward's words in gathering.txt. Each mind speaks GATHER_ROUNDS times (3), and working memory grows with the number of minds, up to 8192. It waits if any mind has chosen to rest, and it doesn't count toward the rotation. The session endings are now shared code for pairs and gatherings.
+
+2026-12-14:
+During Session 14, I updated the script to quit if words are added. I tried to test failure with "py ether.py gathering" and it ran a normal session because "gather" is the keyword. The update will have it quit instead of run as usual.

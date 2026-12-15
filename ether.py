@@ -883,4 +883,7 @@ def one_line(text: str) -> str:
 
 
 if __name__ == "__main__":
-    main(gather="gather" in sys.argv[1:])   # py ether.py gather: all the minds meet
+    args = sys.args[1:]
+    if args and not args[0].lower().startswith("gather"):
+        raise SystemExit(f"Unknown option: {args[0]} Use: py ether.py   or   py ether.py gather")
+    main(gather=bool(args))
