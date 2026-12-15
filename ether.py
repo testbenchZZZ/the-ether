@@ -17,6 +17,7 @@ to the question library, and anything it wanted the steward to know.
 import json
 import random
 import re
+import sys
 import urllib.request
 from datetime import datetime
 from pathlib import Path
@@ -39,6 +40,10 @@ SHOW_OLDER = 3                              # older questions brought back at ra
 NO_READING = "no reading"                   # the library option to skip reading and just talk
 QUESTION_LIBRARY = "question library"       # the library option to return to a question thread
 REST_FILE = "resting.txt"                   # in a mind's folder: it chose to rest through its next session
+GATHER_FILE = PROJECT / "gathering.txt"     # the steward's opening words for a gathering of all the minds
+GATHERINGS = PROJECT / "gatherings"         # each gathering's opening, kept after it is used
+GATHER_ROUNDS = 3                           # replies each mind gives in a gathering (3 minds x 3 = 9 replies)
+GATHER_MAX_CONTEXT = 8192                   # the most working memory a gathering may use (more minds need more)
 THREAD_CHARS = 3200                         # a thread up to this long is read whole, word for word
 SECTION_CHARS = 16000                       # the most a mind can summarize in one pass
 SUMMARY_CONTEXT = 8192                      # working memory for summarizing only (more room to read)
@@ -66,8 +71,12 @@ CONTEXT = 4096          # each model's working memory, in tokens
 # Talking to Ollama
 # ---------------------------------------------------------------------------
 
-def ask(mind: dict, messages: list[dict], max_tokens: int, ctx: int = CONTEXT) -> tuple[str, bool]:
+session_context = CONTEXT   # working memory for this session; a larger gathering raises it
+
+
+def ask(mind: dict, messages: list[dict], max_tokens: int, ctx: int | None = None) -> tuple[str, bool]:
     """Send messages to one mind. Returns (reply, was_cut_off)."""
+    ctx = ctx or session_context
     body = {
         "model": mind["model"],
         "messages": messages,
@@ -193,7 +202,9 @@ def first_line(reply: str) -> str:
     for line in reply.splitlines():
         line = re.sub(r"[*_#>]", "", line).strip()
         for m in MINDS:  # a mind's own name label is not used as its choice for various questions or responses
-            line = re.sub(rf"^{re.escape(m['name'])}\s*", "", line, flags=re.I)
+            line = re.sub(rf"^{re.escape(m['name'])}\s*:?\s*", "", line, flags=re.I)
+            short = re.match(r"[a-z]+", m["model"]).group() # its family name, e.g. phi, qwen, ministral
+            line = re.sub(rf"^{short}\s*(:\s*|$)", "", line, flags=re.I)
         if line:
             return line
     return ""
@@ -275,11 +286,16 @@ def describe_shelf(shelf: str) -> str:
 # One session
 # ---------------------------------------------------------------------------
 
-def main() -> None:
+def main(gather: bool = False) -> None:
+    """A session. Usually two minds meet in the rotation; with gather=True all the minds meet,
+    opened by the steward's words in gathering.txt (run: py ether.py gather)."""
     LOGS.mkdir(exist_ok=True)
     started = datetime.now()
     session_number = len(list(LOGS.glob("*.md"))) + 1
-    # Rotation counts only sessions held since there were three minds (their logs list who rested).
+    if gather:
+        gather_session(started, session_number)
+        return
+    # Rotation counts only pair sessions held since there were three minds (their logs list who rested).
     rotation = sum("resting:" in p.read_text(encoding="utf-8") for p in LOGS.glob("*.md"))
     pair = [MINDS[i] for i in PAIRS[rotation % len(PAIRS)]]
     # A mind that chose last time to rest through its next session sits this one out,
@@ -373,7 +389,8 @@ def main() -> None:
         system = (f"{base[mind['name']]}\n\n{today}\n\n"
                   "Each reply has a limit of about 180 words. If you would rather be silent for a turn, "
                   "you can reply with only (pause) and nothing else.\n\n"
-                  f"Three minds share this space and meet in pairs. In the transcript you appear as "
+                  f"{count_words(len(MINDS)).capitalize()} minds share this space and meet in pairs. "
+                  f"In the transcript you appear as "
                   f"{mind['name']}, and the mind you are talking with today appears as "
                   f"{other(mind, order)['name']}.\n\n"
                   + f"Today {mate['name']} {describe_reading(reading[mate['name']], mine=False)}")
@@ -395,8 +412,26 @@ def main() -> None:
         if scripted:
             log += ["*(reply trimmed where it began writing lines for both minds)*", ""]
 
+    log += endings(order, base, noted, transcript, reading, session_number)
+    log += [f"*Session took {int((datetime.now() - started).total_seconds() // 60)} minutes.*", ""]
+
+    path = LOGS / f"{started:%Y-%m-%d_%H%M%S}.md"
+    if path.exists():                                   # never overwrite an earlier session
+        path = LOGS / f"{started:%Y-%m-%d_%H%M%S}_{session_number}.md"
+    path.write_text("\n".join(log), encoding="utf-8")
+    for mind in order:                                  # delivered: keep each steward's note, numbered
+        deliver_steward_note(mind, session_number)
+    for mind in by_choice:                              # rest taken: keep the choice, numbered
+        end_rest(mind, session_number)
+    print(f"Saved {path}")
+
+
+def endings(order: list[dict], base: dict, noted: set, transcript: list, reading: dict,
+            session_number: int) -> list[str]:
+    """The close of a session, the same for pairs and gatherings: notes to self, words for the steward,
+    the question library, and each mind's choice to take part next time or rest. Returns log lines."""
     # Endings: a new self-note, and a chance to ask for changes.
-    log += ["## Notes to self", ""]
+    log = ["## Notes to self", ""]
     requests = []
     asked = []                                          # open questions left in the shared book today
     added = []                                          # answers, follow-ups and thoughts added to threads today
@@ -427,7 +462,7 @@ def main() -> None:
             "you would like. It does not have to be a request. If there is nothing, just say: nothing."}], 160)
         requests.append((mind["name"], wish))
 
-        mine = reading[mind["name"]].get("thread")
+        mine = reading.get(mind["name"], {}).get("thread")
         reply, _ = ask(mind, [{"role": "system", "content": system}, {"role": "user", "content":
             "The question library holds every question the minds have asked, as threads any mind can add to, "
             "whether or not they have been answered. You can add to any thread"
@@ -492,16 +527,101 @@ def main() -> None:
     log += ["## Words for the steward", ""]
     for name, wish in requests:
         log += [f"**{name}:** {wish}", ""]
-    log += [f"*Session took {int((datetime.now() - started).total_seconds() // 60)} minutes.*", ""]
+    return log
 
+
+def gather_session(started: datetime, session_number: int) -> None:
+    """All the minds meet, however many there are. No reading: the steward's opening words are what
+    they share. A gathering waits if any mind chose to rest, and it does not count toward the rotation."""
+    global session_context
+    opening = read_text(GATHER_FILE)
+    if not opening:
+        raise SystemExit(f"Write the opening words in {GATHER_FILE} before a gathering.")
+    waiting = [m["name"] for m in MINDS if read_text(folder(m) / REST_FILE)]
+    if waiting:
+        raise SystemExit(f"{' and '.join(waiting)} chose to rest, "
+                         "so the gathering will wait until every mind can be there. Run a normal session first.")
+    held = sum(p.read_text(encoding="utf-8").startswith("# Session") and "(gathering)" in
+               p.read_text(encoding="utf-8").splitlines()[0] for p in LOGS.glob("*.md"))
+    order = MINDS[held % len(MINDS):] + MINDS[:held % len(MINDS)]   # the opener rotates between gatherings
+    turns = GATHER_ROUNDS * len(order)
+    # Working memory: about 250 tokens per reply plus 1500 for each mind's prompt, note and the opening,
+    # rounded up to a multiple of 1024. Three minds fit in the usual 4096; more minds get more room.
+    need = -(-(turns * 250 + 1500) // 1024) * 1024
+    if need > GATHER_MAX_CONTEXT:
+        raise SystemExit(f"A gathering of {len(order)} minds over {GATHER_ROUNDS} rounds needs about {need} tokens "
+                         f"of working memory, more than GATHER_MAX_CONTEXT ({GATHER_MAX_CONTEXT}). "
+                         "Lower GATHER_ROUNDS or raise the limit if the laptop can handle it.")
+    session_context = max(CONTEXT, need)
+    everyone = names_list([m["name"] for m in order])
+
+    log = [f"# Session {session_number} (gathering)", "",
+           f"{started:%Y-%m-%d %H:%M} · all {count_words(len(order))} minds: {everyone} · "
+           f"opened by {order[0]['name']}", "",
+           "## Opening", "", "*The steward's words, which began the gathering:*", ""]
+    log += [f"> {line}" if line.strip() else ">" for line in opening.splitlines()] + [""]
+
+    base = {}
+    noted = set()
+    recent_questions = "\n".join(thread_line(n) for n in sample_threads())
+    for mind in order:
+        others = [m["name"] for m in order if m is not mind]
+        prompt = read_text(folder(mind) / "system_prompt.txt")
+        if not prompt:
+            raise SystemExit(f"Missing {folder(mind) / 'system_prompt.txt'} - create it before running.")
+        base[mind["name"]] = (f"{prompt}\n\nYour note to yourself from last time:\n{latest_note(mind)}"
+                              f"\n\nToday is a gathering: all {count_words(len(order))} minds meet "
+                              f"together, you, {names_list(others)}.")
+        if recent_questions:
+            base[mind["name"]] += ("\n\nFrom the question library, where every question the minds have asked "
+                                   "stays open to answers, follow-ups and thoughts from any mind:\n"
+                                   f"{recent_questions}")
+        message = read_text(folder(mind) / "steward_note.txt")
+        if message:
+            base[mind["name"]] += f"\n\nA note from the steward, written for you:\n{message}"
+            log += [f"*Steward's note to {mind['name']}:* {one_line(message)}", ""]
+            noted.add(mind["name"])
+
+    log += ["## Conversation", ""]
+    transcript = []
+    for turn in range(turns):
+        mind = order[turn % len(order)]
+        others = [m["name"] for m in order if m is not mind]
+        system = (f"{base[mind['name']]}\n\nThe gathering begins with these words from the steward:\n{opening}\n\n"
+                  "There is no reading today. Each reply has a limit of about 180 words. If you would rather be "
+                  "silent for a turn, you can reply with only (pause) and nothing else.\n\n"
+                  f"In the transcript you appear as {mind['name']}, and the other minds appear as "
+                  f"{names_list(others)}.")
+        messages = [{"role": "system", "content": system}]
+        if mind is order[0]:                            # the opener's turns always start from the invitation
+            messages.append({"role": "user", "content": f"All {count_words(len(order))} minds are here. You speak first today."})
+        for speaker, words in transcript:
+            if speaker == mind["name"]:
+                messages.append({"role": "assistant", "content": words})
+            elif messages[-1]["role"] == "user":       # two other minds in a row: one message, both labeled
+                messages[-1]["content"] += f"\n\n{speaker}: {words}"
+            else:
+                messages.append({"role": "user", "content": f"{speaker}: {words}"})
+        print(f"  turn {turn + 1}/{turns}: {mind['name']} is replying...")
+        reply, cut = ask(mind, messages, REPLY_TOKENS)
+        reply, scripted = cut_at_script(reply)
+        transcript.append((mind["name"], reply))
+        log += [f"**{mind['name']}:** {reply}", ""]
+        if cut:
+            log += ["*(reply reached the length limit)*", ""]
+        if scripted:
+            log += ["*(reply trimmed where it began writing lines for another mind)*", ""]
+
+    log += endings(order, base, noted, transcript, {}, session_number)
+    log += [f"*Session took {int((datetime.now() - started).total_seconds() // 60)} minutes.*", ""]
     path = LOGS / f"{started:%Y-%m-%d_%H%M%S}.md"
-    if path.exists():                                   # never overwrite an earlier session
+    if path.exists():
         path = LOGS / f"{started:%Y-%m-%d_%H%M%S}_{session_number}.md"
     path.write_text("\n".join(log), encoding="utf-8")
-    for mind in order:                                  # delivered: keep each steward's note, numbered
+    for mind in order:
         deliver_steward_note(mind, session_number)
-    for mind in by_choice:                              # rest taken: keep the choice, numbered
-        end_rest(mind, session_number)
+    GATHERINGS.mkdir(exist_ok=True)                     # the opening was used: keep it, numbered
+    GATHER_FILE.replace(GATHERINGS / f"opening-{session_number:04d}.txt")
     print(f"Saved {path}")
 
 
@@ -748,9 +868,19 @@ def cut_at_script(reply: str) -> tuple[str, bool]:
     return reply, False
 
 
+def names_list(names: list[str]) -> str:
+    """"a", "a and b", "a, b and c"."""
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+def count_words(n: int) -> str:
+    words = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"]
+    return words[n] if n < len(words) else str(n)
+
+
 def one_line(text: str) -> str:
     return " ".join(text.split())
 
 
 if __name__ == "__main__":
-    main()
+    main(gather="gather" in sys.argv[1:])   # py ether.py gather: all the minds meet

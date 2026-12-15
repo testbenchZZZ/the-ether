@@ -383,3 +383,7 @@ Session 11 → 12 changes. Phi wrote in its question library reply that it "cann
 2026-12-14: Added a resting.txt
 Minitstral chose to rest but the script did not handle it correctly. I copied the rest choice into a txt I made in Ministral's mind folder.
 Changed script to remove name label for question and prompt responses.
+
+2026-12-14: Added a gathering of the minds
+
+Added gather mode (py ether.py gather): every mind meets, opened by the steward's words in gathering.txt. Each mind speaks GATHER_ROUNDS times (3), and working memory grows with the number of minds, up to 8192. It waits if any mind has chosen to rest, and it doesn't count toward the rotation. The session endings are now shared code for pairs and gatherings.
