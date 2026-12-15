@@ -189,11 +189,11 @@ def choose(mind: dict, system: str, question: str, options: list[str], names: li
 
 
 def first_line(reply: str) -> str:
-    for m in MINDS:  # a mind's own name label is not used as its choice for various questions or responses
-        line = re.sub(rf"^{re.escape(m['name'])}\s*", "", line, flags=re.I)
     """The first line with words on it, without bold or list marks: where a mind writes its choice."""
     for line in reply.splitlines():
         line = re.sub(r"[*_#>]", "", line).strip()
+        for m in MINDS:  # a mind's own name label is not used as its choice for various questions or responses
+            line = re.sub(rf"^{re.escape(m['name'])}\s*", "", line, flags=re.I)
         if line:
             return line
     return ""
