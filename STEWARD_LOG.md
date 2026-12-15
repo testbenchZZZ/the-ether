@@ -379,3 +379,7 @@ Claude changed the script so it is preserved.
 
 2026-12-14: Changes after Session 11
 Session 11 → 12 changes. Phi wrote in its question library reply that it "cannot continue a conversation with an AI modeled as Phi." It was unclear whether that was a wish or a trained habit, so I didn't remove Phi from the rotation. Instead I wrote Phi a note asking, and added a rest option for every mind: at the end of each session, a mind can choose to rest through its next one. Its partner is told, and the mind that would have rested takes its place. An unclear answer means taking part, never a rest the mind didn't choose. Rest choices are kept in rests/. Also in this version: choices are now read from the first line, with reasons below, and a follow-up question if the first line is unclear (fixing Walden being read as "Nature").
+
+2026-12-14: Added a resting.txt
+Minitstral chose to rest but the script did not handle it correctly. I copied the rest choice into a txt I made in Ministral's mind folder.
+Changed script to remove name label for question and prompt responses.
