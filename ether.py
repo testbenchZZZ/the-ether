@@ -38,6 +38,7 @@ SHOW_NEWEST = 5                             # newest questions each mind sees
 SHOW_OLDER = 3                              # older questions brought back at random, so none stay buried
 NO_READING = "no reading"                   # the library option to skip reading and just talk
 QUESTION_LIBRARY = "question library"       # the library option to return to a question thread
+REST_FILE = "resting.txt"                   # in a mind's folder: it chose to rest through its next session
 THREAD_CHARS = 3200                         # a thread up to this long is read whole, word for word
 SECTION_CHARS = 16000                       # the most a mind can summarize in one pass
 SUMMARY_CONTEXT = 8192                      # working memory for summarizing only (more room to read)
@@ -160,28 +161,40 @@ def squash(text: str) -> str:
     return re.sub(r"[^a-z0-9]", "", text.lower())
 
 
-def choose(mind: dict, system: str, question: str, options: list[str], names: list[str]) -> tuple[int, str, bool]:
+def choose(mind: dict, system: str, question: str, options: list[str], names: list[str],
+           default: int | None = None) -> tuple[int, str, bool]:
     """Ask a mind to pick one option. Returns (index into options, its reply, chose_itself).
 
     The menu is shuffled each time so no option always sits first. If the answer is
-    unclear, the mind is asked once more; if it is still unclear, the script picks and says so.
+    unclear, the mind is asked once more; if it is still unclear, the script uses the
+    default if there is one, or else picks at random, and says so.
     """
     order = list(range(len(options)))
     random.shuffle(order)
     menu = "\n".join(f"{n}. {options[i]}" for n, i in enumerate(order, 1))
-    prompt = f"{question}\n\n{menu}\n\nReply with your choice, then a few words on why if you like."
+    prompt = (f"{question}\n\n{menu}\n\nWrite your choice by name on the first line, and nothing else on "
+              "that line. Then, on the lines below, say why if you like.")
     messages = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
-    reply, _ = ask(mind, messages, 80)
-    pick = read_choice(reply, names, order)
+    reply, _ = ask(mind, messages, 120)
+    pick = read_choice(first_line(reply), names, order)  # only the first line is the choice; the rest is its reasons
     if pick is None:                                    # unclear: ask once more, plainly
         messages += [{"role": "assistant", "content": reply},
                      {"role": "user", "content": "Which one would you choose? Reply with just its name."}]
         second, _ = ask(mind, messages, 40)
         reply = f"{reply} / Asked again: {second}"
-        pick = read_choice(second, names, order)
-    if pick is None:
-        return random.randrange(len(options)), reply, False   # still unclear: script picks, and says so
+        pick = read_choice(first_line(second), names, order)
+    if pick is None:                                    # still unclear: script picks, and says so
+        return (default if default is not None else random.randrange(len(options))), reply, False
     return pick, reply, True
+
+
+def first_line(reply: str) -> str:
+    """The first line with words on it, without bold or list marks: where a mind writes its choice."""
+    for line in reply.splitlines():
+        line = re.sub(r"[*_#>]", "", line).strip()
+        if line:
+            return line
+    return ""
 
 
 def read_choice(reply: str, names: list[str], order: list[int]) -> int | None:
@@ -267,13 +280,34 @@ def main() -> None:
     # Rotation counts only sessions held since there were three minds (their logs list who rested).
     rotation = sum("resting:" in p.read_text(encoding="utf-8") for p in LOGS.glob("*.md"))
     pair = [MINDS[i] for i in PAIRS[rotation % len(PAIRS)]]
+    # A mind that chose last time to rest through its next session sits this one out,
+    # and the mind the rotation would have rested takes its place, if it is free.
+    by_choice = [m for m in pair if read_text(folder(m) / REST_FILE)]
+    if by_choice:
+        spares = [m for m in MINDS if m not in pair and not read_text(folder(m) / REST_FILE)]
+        pair = ([m for m in pair if m not in by_choice] + spares)[:2]
+    resting = [m["name"] + (" (by choice)" if m in by_choice else "") for m in MINDS if m not in pair]
+
+    if len(pair) < 2:                                   # not enough minds want to meet today: no session
+        log = [f"# Session {session_number}", "", f"{started:%Y-%m-%d %H:%M} · no session · "
+               f"resting: {', '.join(resting)}", "",
+               "Not enough minds chose to take part today, so no conversation was held. "
+               "Each mind that chose to rest will take part next time.", ""]
+        path = LOGS / f"{started:%Y-%m-%d_%H%M%S}.md"
+        path.write_text("\n".join(log), encoding="utf-8")
+        for mind in by_choice:
+            end_rest(mind, session_number)
+        print(f"No session today; saved {path}")
+        return
+
     meeting = rotation // len(PAIRS)                    # how many times this pair has met in the rotation
     order = pair if meeting % 2 == 0 else pair[::-1]    # the pair takes turns opening
-    resting = [m["name"] for m in MINDS if m not in pair]
 
     log = [f"# Session {session_number}", "",
            f"{started:%Y-%m-%d %H:%M} · {order[0]['name']} and {order[1]['name']} · "
            f"opened by {order[0]['name']}" + (f" · resting: {', '.join(resting)}" if resting else ""), ""]
+    for mind in by_choice:
+        log += [f"*{mind['name']} chose at the end of its last session to rest through this one.*", ""]
 
     # Each mind's starting context: its prompt and its note to itself.
     base = {}
@@ -286,6 +320,9 @@ def main() -> None:
         note = latest_note(mind)
         base[mind["name"]] = f"{prompt}\n\nYour note to yourself from last time:\n{note}"
         base[mind["name"]] += f"\n\nToday you will meet {other(mind, order)['name']}."
+        if by_choice:                                   # partners are told who chose to rest
+            base[mind["name"]] += (f" {' and '.join(m['name'] for m in by_choice)} chose to rest "
+                                   "through this session, and will be back next time.")
         if recent_questions:
             base[mind["name"]] += ("\n\nFrom the question library, where every question the minds have asked "
                                    "stays open to answers, follow-ups and thoughts from any mind:\n"
@@ -362,6 +399,7 @@ def main() -> None:
     asked = []                                          # open questions left in the shared book today
     added = []                                          # answers, follow-ups and thoughts added to threads today
     raw = []                                            # each mind's full replies, exactly as written
+    nexts = []                                          # each mind's choice to take part next time or rest
     for mind in order:
         convo = "\n\n".join(f"{s}{' (you)' if s == mind['name'] else ''}: {w}" for s, w in transcript)
         system = f"{base[mind['name']]}\n\nHere is today's conversation:\n\n{convo}"
@@ -413,6 +451,18 @@ def main() -> None:
             number = keep_question(session_number, mind["name"], topic, question)
             asked.append((mind["name"], topic, number, question))
 
+        # Last: take part next time, or rest. Unclear answers mean taking part, never a rest the mind didn't choose.
+        print(f"{mind['name']} is choosing whether to rest next time...")
+        r_i, r_reply, r_own = choose(mind, system,
+            "One last thing. Any mind may choose to rest through its next session instead of taking part. "
+            "Its partner will be told, and it will be back the session after. Either choice is fine. "
+            "What would you like for your next session?",
+            ["take part - join my next session as usual", "rest - sit out my next session"],
+            ["take part", "rest"], default=0)
+        if r_i == 1:
+            (folder(mind) / REST_FILE).write_text(r_reply, encoding="utf-8")
+        nexts.append((mind["name"], r_i == 1, r_own, r_reply))
+
     if added:
         log += ["## Question library", ""]
         for number, name, kind, text in added:
@@ -429,6 +479,14 @@ def main() -> None:
     for name, what, text in raw:
         log += [f"**{name}** ({what}):", ""] + [f"> {line}" if line.strip() else ">" for line in text.splitlines()] + [""]
 
+    log += ["## Next session", ""]
+    for name, rests, own, reply in nexts:
+        if not own:
+            log += [f"**{name}** gave no clear answer, so it will take part as usual.", ""]
+        else:
+            log += [f"**{name}** chose to {'rest through' if rests else 'take part in'} its next session.", ""]
+        log += [f"> Answer: {one_line(reply)}", ""]
+
     log += ["## Words for the steward", ""]
     for name, wish in requests:
         log += [f"**{name}:** {wish}", ""]
@@ -440,6 +498,8 @@ def main() -> None:
     path.write_text("\n".join(log), encoding="utf-8")
     for mind in order:                                  # delivered: keep each steward's note, numbered
         deliver_steward_note(mind, session_number)
+    for mind in by_choice:                              # rest taken: keep the choice, numbered
+        end_rest(mind, session_number)
     print(f"Saved {path}")
 
 
@@ -559,15 +619,16 @@ def choose_thread(mind: dict, system: str) -> tuple[int, str, bool]:
     menu = "\n".join(thread_line(n) for n in numbers)
     messages = [{"role": "system", "content": system}, {"role": "user", "content":
         f"In the question library you find these threads:\n\n{menu}\n\n"
-        "Which would you like to return to? Reply with its number, like Q3, then a few words on why if you like."}]
-    reply, _ = ask(mind, messages, 80)
-    picked = {int(n) for n in re.findall(r"Q\s*(\d+)", reply, flags=re.I)} & set(numbers)
+        "Which would you like to return to? Write its number, like Q3, on the first line, and nothing else on "
+        "that line. Then, on the lines below, say why if you like."}]
+    reply, _ = ask(mind, messages, 120)
+    picked = {int(n) for n in re.findall(r"Q\s*(\d+)", first_line(reply), flags=re.I)} & set(numbers)
     if len(picked) != 1:                                 # unclear: ask once more, plainly
         messages += [{"role": "assistant", "content": reply},
                      {"role": "user", "content": "Which one would you choose? Reply with just its number, like Q3."}]
         second, _ = ask(mind, messages, 20)
         reply = f"{reply} / Asked again: {second}"
-        picked = {int(n) for n in re.findall(r"Q\s*(\d+)", second, flags=re.I)} & set(numbers)
+        picked = {int(n) for n in re.findall(r"Q\s*(\d+)", first_line(second), flags=re.I)} & set(numbers)
     if len(picked) == 1:
         return picked.pop(), reply, True
     return random.choice(numbers), reply, False          # still unclear: script picks, and says so
@@ -653,6 +714,13 @@ def deliver_steward_note(mind: dict, session_number: int) -> None:
         kept = folder(mind) / "from-steward"
         kept.mkdir(exist_ok=True)
         note.replace(kept / f"note-{session_number:04d}.txt")
+
+
+def end_rest(mind: dict, session_number: int) -> None:
+    """A rest has been taken: move resting.txt into rests/, so the choice is kept and never lost."""
+    kept = folder(mind) / "rests"
+    kept.mkdir(exist_ok=True)
+    (folder(mind) / REST_FILE).replace(kept / f"rest-{session_number:04d}.txt")
 
 
 def other(mind: dict, pair: list[dict]) -> dict:

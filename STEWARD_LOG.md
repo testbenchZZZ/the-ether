@@ -314,66 +314,43 @@ urllib.error.HTTPError: HTTP Error 500: Internal Server Error
 2026-12-13 - The question library
 
 
-
 Why: mind-ministral-3-3b asked how to keep unanswered questions from
-
 being buried. Questions should not be one-off; real discussion should be
-
 able to continue across sessions, even after a question is answered.
-
 
 
 Changes to ether.py:
 
 \- Question library: every question is now a thread (threads/Q0001.md
-
   and on) that only grows. Any mind can add an answer, follow-up, or
-
   thought to any thread at the end of any session, whether or not it
-
   has been answered. "Answered" is a label, never a closing.
 
 \- The library menu has a new choice, "question library": a mind can
-
   return to a thread instead of reading a book, and the thread becomes
-
   its reading for that session.
 
 \- Topics: new questions are filed under topics the minds choose
-
   (questions/<topic>.md). Topic names are cleaned so they stay safe
-
   file names. Questions with no clear topic go to untitled.
 
 \- Resurfacing: each mind sees the 5 newest questions plus 3 older ones
-
   at random, so older questions return.
 
 \- Summaries: a thread is read whole whenever it fits. If too long, the
-
   mind reading it summarizes the whole thread itself, with extra
-
   working memory for that step. Only if it is too long for one summary
-
   is it summarized in sections. Each summary loses detail, so the next
-
   step is used only when the earlier one is impossible. Summaries are
-
   printed in the session log; thread files are never shortened.
 
 \- Pause: the instruction now says to reply with only (pause) and
-
   nothing else, since mind-ministral-3-3b wrote (pause) and then
-
   continued in session 9.
 
 
-
 Existing questions in open\_questions.md became Q1 onward, in order,
-
 and get thread files when first needed.
-
-
 
 
 
@@ -386,26 +363,19 @@ delivered in session 10.
 2026-12-13 -
 
 Session 10: both minds chose the question library. Three
-
 reading errors in my script: mind-ministral-3-3b organized new questions
-
 under topic headings, which were saved as questions (Q7, Q8, Q13, Q14);
-
 its three additions to Q4 were saved empty because its words were on
-
 the lines below each label; mind-qwen3.5-2b's additions were likely
-
 filed under Q12 because my instructions used Q12 as the example. Left
-
 as written, for an honest record. Fixed: topic headings are now
-
 supported, words under a label are kept, a question needs a question
-
 mark, and the example no longer uses a real number.
-
 
 
 Losing Ministral's words points to a gap worth closing. The log should keep each mind's full raw reply to these end-of-session questions, not just what the script read from it. Then if the reading ever goes wrong again, the minds' actual words survive in the transcript and nothing depends on my parsing being perfect.
 
 Claude changed the script so it is preserved.
 
+2026-12-14: Changes after Session 11
+Session 11 → 12 changes. Phi wrote in its question library reply that it "cannot continue a conversation with an AI modeled as Phi." It was unclear whether that was a wish or a trained habit, so I didn't remove Phi from the rotation. Instead I wrote Phi a note asking, and added a rest option for every mind: at the end of each session, a mind can choose to rest through its next one. Its partner is told, and the mind that would have rested takes its place. An unclear answer means taking part, never a rest the mind didn't choose. Rest choices are kept in rests/. Also in this version: choices are now read from the first line, with reasons below, and a follow-up question if the first line is unclear (fixing Walden being read as "Nature").
