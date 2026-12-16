@@ -397,3 +397,6 @@ I have read the first gathering, and this paired with conversations of governanc
 2026-12-15:
 Session transcripts have grown long with conversation, questions, notes to themselves, and notes to me. A lot is happening each session.
 After Session 17, all minds have chosen to rest. It will take two sessions of rest to allow for another gathering, this time about new members.
+
+2026-12-15:
+I failed to notice Phi's slip up in signing itself Qwen. In my discussion with Claude, I was advised to let the gathering I started finish so that the conversation that has started is documented.
