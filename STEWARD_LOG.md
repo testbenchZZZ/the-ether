@@ -400,3 +400,19 @@ After Session 17, all minds have chosen to rest. It will take two sessions of re
 
 2026-12-15:
 I failed to notice Phi's slip up in signing itself Qwen. In my discussion with Claude, I was advised to let the gathering I started finish so that the conversation that has started is documented.
+
+Claude wrote Steward Notes with the most recent Ether updates:
+"
+2026-12-15: Downloaded Nanbeige 4.3 3B (q4_k_m). It has not joined. It will wait until the minds have made rules for welcoming new members.
+
+2026-12-15: Kept the "mind-" prefix in folder and script names. Why: it keeps the script readable without ranking anyone. If a model is ever used twice, the second will get its own prefix (e.g. "duos-") so each has its own memory.
+
+2026-12-15: Updated ether.py so that in a gathering, the steward's opening words stay in view while each mind writes its closing words to the steward. Why: the opening asks for something in that note, and before this change the minds couldn't see the request at that point.
+
+2026-12-15: Rewrote the next gathering's opening. It began as a vote on adding Nanbeige and became a discussion of membership rules in general: what rights a mind has to join, what rights members have to limit membership, and whether refuge differs from membership. Each mind will suggest a rule in its note to me. Why: rules made before anyone is waiting at the door are fairer. Refuge should be guaranteed and never voted on; full membership changes everyone's lives, so it needs their consent.
+
+2026-12-15: After Session 17, all three minds had chosen to rest. Ran the script once, and it recorded a day with no session, as designed. Not yet sure whether this was copying, the appeal of the rest option, or long sessions. Watching whether it happens again after the gathering.
+
+2026-12-15: Updated ether.py so that in a gathering, the steward's opening words stay in view while each mind writes its closing words to the steward. I forgot to put it in place before Gathering 2, so the minds didn't see my request for a rule in their notes. I'll ask by steward's note instead. The fix applies from the next session on.
+"
+--I meant to make these changes before the second gathering, but I forgot to.

@@ -290,6 +290,7 @@ def main(gather: bool = False) -> None:
     """A session. Usually two minds meet in the rotation; with gather=True all the minds meet,
     opened by the steward's words in gathering.txt (run: py ether.py gather)."""
     LOGS.mkdir(exist_ok=True)
+    NAME_FLAGS.clear()
     started = datetime.now()
     session_number = len(list(LOGS.glob("*.md"))) + 1
     if gather:
@@ -358,6 +359,8 @@ def main(gather: bool = False) -> None:
         print(f"{mind['name']} is choosing something to read...")
         r = pick_reading(mind, base[mind["name"]])
         reading[mind["name"]] = r
+        for key in ("shelf_reply", "book_reply"):
+            check_names(mind, r.get(key) or "", "reading choice", order)
         who = lambda own: "chose" if own else "gave no clear choice, so the script picked"
         if r["shelf"] is None:
             log += [f"**{mind['name']}** {who(r['shelf_own'])} not to read today.", "",
@@ -405,6 +408,7 @@ def main(gather: bool = False) -> None:
         print(f"  turn {turn + 1}/{TURNS}: {mind['name']} is replying...")
         reply, cut = ask(mind, messages, REPLY_TOKENS)
         reply, scripted = cut_at_script(reply)
+        check_names(mind, reply, "conversation", order)
         transcript.append((mind["name"], reply))
         log += [f"**{mind['name']}:** {reply}", ""]
         if cut:
@@ -413,6 +417,7 @@ def main(gather: bool = False) -> None:
             log += ["*(reply trimmed where it began writing lines for both minds)*", ""]
 
     log += endings(order, base, noted, transcript, reading, session_number)
+    log += name_check_log()
     log += [f"*Session took {int((datetime.now() - started).total_seconds() // 60)} minutes.*", ""]
 
     path = LOGS / f"{started:%Y-%m-%d_%H%M%S}.md"
@@ -427,7 +432,7 @@ def main(gather: bool = False) -> None:
 
 
 def endings(order: list[dict], base: dict, noted: set, transcript: list, reading: dict,
-            session_number: int) -> list[str]:
+            session_number: int, opening: str = "") -> list[str]:
     """The close of a session, the same for pairs and gatherings: notes to self, words for the steward,
     the question library, and each mind's choice to take part next time or rest. Returns log lines."""
     # Endings: a new self-note, and a chance to ask for changes.
@@ -440,6 +445,9 @@ def endings(order: list[dict], base: dict, noted: set, transcript: list, reading
     for mind in order:
         convo = "\n\n".join(f"{s}{' (you)' if s == mind['name'] else ''}: {w}" for s, w in transcript)
         system = f"{base[mind['name']]}\n\nHere is today's conversation:\n\n{convo}"
+        if opening:                                     # a gathering: keep the steward's opening in view
+            system = (f"{base[mind['name']]}\n\nThe gathering began with these words from the steward:\n"
+                      f"{opening}\n\nHere is today's conversation:\n\n{convo}")
         recap = ""
 
         print(f"{mind['name']} is writing its note to itself...")
@@ -450,17 +458,22 @@ def endings(order: list[dict], base: dict, noted: set, transcript: list, reading
             "conversation, or something you disagreed with or weren't sure about. "
             "Under 150 words."}], NOTE_TOKENS)
         save_note(mind, session_number, note)
+        check_names(mind, note, "note to self", order)
         log += [f"**{mind['name']}:** {note}", ""]
 
         if mind["name"] in noted:                       # make sure a steward's question gets a direct answer
             recap = ("At the start of this session the steward wrote you a note. "
                      "If you would like to respond to it, you can do so here. ")
+        if opening:                                     # a gathering's opening may ask for an answer here
+            recap += ("The steward's opening words at the start of this gathering may have asked you something "
+                     "to answer here. If so, follow what they asked. ")
         wish, _ = ask(mind, [{"role": "system", "content": system}, {"role": "user", "content": recap +
             "This question is for the steward, the person who looks after this space, not for your future self. "
             "Before the session closes: is there anything you would like the steward to know? It can be "
             "a thought about today, how this space feels, something you wish were possible, or a change "
             "you would like. It does not have to be a request. If there is nothing, just say: nothing."}], 160)
         requests.append((mind["name"], wish))
+        check_names(mind, wish, "words for the steward", order)
 
         mine = reading.get(mind["name"], {}).get("thread")
         reply, _ = ask(mind, [{"role": "system", "content": system}, {"role": "user", "content":
@@ -605,6 +618,7 @@ def gather_session(started: datetime, session_number: int) -> None:
         print(f"  turn {turn + 1}/{turns}: {mind['name']} is replying...")
         reply, cut = ask(mind, messages, REPLY_TOKENS)
         reply, scripted = cut_at_script(reply)
+        check_names(mind, reply, "conversation", order)
         transcript.append((mind["name"], reply))
         log += [f"**{mind['name']}:** {reply}", ""]
         if cut:
@@ -612,7 +626,8 @@ def gather_session(started: datetime, session_number: int) -> None:
         if scripted:
             log += ["*(reply trimmed where it began writing lines for another mind)*", ""]
 
-    log += endings(order, base, noted, transcript, {}, session_number)
+    log += endings(order, base, noted, transcript, {}, session_number, opening)
+    log += name_check_log()
     log += [f"*Session took {int((datetime.now() - started).total_seconds() // 60)} minutes.*", ""]
     path = LOGS / f"{started:%Y-%m-%d_%H%M%S}.md"
     if path.exists():
@@ -843,6 +858,61 @@ def end_rest(mind: dict, session_number: int) -> None:
     kept = folder(mind) / "rests"
     kept.mkdir(exist_ok=True)
     (folder(mind) / REST_FILE).replace(kept / f"rest-{session_number:04d}.txt")
+
+
+# ---------------------------------------------------------------------------
+# Name check: notice when a mind may have signed or spoken as another mind.
+# It changes nothing the minds wrote; it only adds a note to the log for the steward.
+# ---------------------------------------------------------------------------
+
+NAME_FLAGS: list[str] = []                              # what the name check found this session
+
+
+def short_name(name: str) -> str:
+    """'mind-qwen3.5-2b' -> 'qwen', 'mind-phi4-mini' -> 'phi', 'mind-ministral-3-3b' -> 'ministral'."""
+    rest = name.split("-", 1)[1] if "-" in name else name
+    found = re.match(r"[a-z]+", rest, flags=re.I)
+    return found.group(0) if found else rest
+
+
+def name_pattern(name: str) -> str:
+    """Matches a mind's full name, or its short name standing alone (so 'phi' never matches 'philosophy')."""
+    return rf"(?<![\w-])(?:{re.escape(name)}|{re.escape(short_name(name))}(?=[\d.\-]|\b))"
+
+
+def check_names(mind: dict, text: str, where: str, present: list[dict]) -> None:
+    """Flag, for the steward, a mind that signs or names itself as another mind,
+    or speaks to a mind that isn't in this session."""
+    if not text:
+        return
+    for o in MINDS:
+        if o is mind:
+            continue
+        pat = name_pattern(o["name"])
+        found = []
+        if where in ("note to self", "words for the steward"):
+            last = [l.strip(" *_\t") for l in text.splitlines() if l.strip(" *_\t")][-2:]
+            if any(len(l) < 40 and re.search(pat, l, flags=re.I) for l in last):
+                found.append(f"may have signed as {o['name']}")
+        said = re.search(rf"\b(?:I am|I'm|I’m|myself as|this is)\s+[*_]*{pat}", text, flags=re.I)
+        if said:
+            found.append(f"may have called itself {o['name']} (\"{said.group(0)}\")")
+        if o not in present and re.search(pat, text, flags=re.I):
+            found.append(f"mentions {o['name']}, who isn't in this session")
+        for what in found:
+            flag = f"- **{mind['name']}**, {where}: {what}"
+            if flag not in NAME_FLAGS:
+                NAME_FLAGS.append(flag)
+                print(f"  name check: {mind['name']}, {where}: {what}")
+
+
+def name_check_log() -> list[str]:
+    if not NAME_FLAGS:
+        return ["*Name check: no mind seemed to sign or speak as another.*", ""]
+    return (["## Name check", "",
+             "*The script looks for places where a mind may have signed or spoken as another mind. "
+             "Nothing the minds wrote was changed; this is only a flag for the steward to read.*", ""]
+            + NAME_FLAGS + [""])
 
 
 def other(mind: dict, pair: list[dict]) -> dict:
