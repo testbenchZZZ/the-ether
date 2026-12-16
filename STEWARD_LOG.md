@@ -393,3 +393,7 @@ During Session 14, I updated the script to quit if words are added. I tried to t
 
 2026-12-15:
 I have read the first gathering, and this paired with conversations of governance, leads me to believe this burgeoning community is close to develop rules for themselves that align with the initial goal of this project. I have at least one more session before I run another gathering session to ask about the introduction of Nanbeige4.3-3B.
+
+2026-12-15:
+Session transcripts have grown long with conversation, questions, notes to themselves, and notes to me. A lot is happening each session.
+After Session 17, all minds have chosen to rest. It will take two sessions of rest to allow for another gathering, this time about new members.
