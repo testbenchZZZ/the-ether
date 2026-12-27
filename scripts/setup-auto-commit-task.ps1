@@ -25,23 +25,18 @@ $Trigger = New-ScheduledTaskTrigger `
     -Once `
     -At (Get-Date).AddMinutes($IntervalMinutes) `
     -RepetitionInterval (New-TimeSpan -Minutes $IntervalMinutes) `
-    -RepetitionDuration ([TimeSpan]::MaxValue)
+    -RepetitionDuration (New-TimeSpan -Days 3650)
 $Settings = New-ScheduledTaskSettingsSet `
     -StartWhenAvailable `
     -AllowStartIfOnBatteries `
     -DontStopIfGoingOnBatteries `
     -MultipleInstances IgnoreNew
-$Principal = New-ScheduledTaskPrincipal `
-    -UserId "$env:USERDOMAIN\$env:USERNAME" `
-    -LogonType S4U `
-    -RunLevel Limited
 
 Register-ScheduledTask `
     -TaskName $TaskName `
     -Action $Action `
     -Trigger $Trigger `
     -Settings $Settings `
-    -Principal $Principal `
     -Description "Commit and push the-ether changes every $IntervalMinutes minutes when changes exist." `
     -Force | Out-Null
 
