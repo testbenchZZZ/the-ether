@@ -416,3 +416,14 @@ Claude wrote Steward Notes with the most recent Ether updates:
 2026-12-15: Updated ether.py so that in a gathering, the steward's opening words stay in view while each mind writes its closing words to the steward. I forgot to put it in place before Gathering 2, so the minds didn't see my request for a rule in their notes. I'll ask by steward's note instead. The fix applies from the next session on.
 "
 --I meant to make these changes before the second gathering, but I forgot to.
+
+2026-12-27: I have been unable to spend any time on this project lately, so I have taken some steps to automate the interactions.
+These updates are the first steps towards automation.
+Series.py is meant to chain gatherings together with the same gathering.txt prompt to try and generate more discussion around a single topic.
+Series.py requires new documents
+series.txt - is a prompt that gets copied to gathering.txt for each gathering
+series_left.txt - is a number. Each gathering decrements the number by 1
+Commons.py is meant to be a play space for the language models to build and create.
+My technical limitations don't allow the models to exist in a shared 3D space. I would like them to exist in a physics sandbox until I can get them to use sensors and move in the real world.
+Ether loop mode causes the sessions to continue until a STOP.txt is added to the project folder.
+Because it the changes will build up quickly, I will use public facing LLMs like Claude and Gemini to summarize changes and requests.

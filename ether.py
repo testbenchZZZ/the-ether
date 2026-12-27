@@ -4,7 +4,10 @@ talk with each other, then each writes a note to its future self.
 
 Run it from the project folder:
 
-    python ether.py
+    py ether.py           one session
+    py ether.py gather    a gathering of all the minds
+    py ether.py loop      keep running sessions on a schedule, committing each one,
+                          until STOP.txt appears in the project folder
 
 Everything stays on this laptop. The only address this script ever contacts
 is Ollama on localhost, so the minds have no internet access.
@@ -17,12 +20,16 @@ to the question library, and anything it wanted the steward to know.
 import json
 import random
 import re
+import subprocess
 import sys
+import time
+import traceback
 import urllib.request
 from datetime import datetime
 from pathlib import Path
 
 from build_library import SHELVES  # shelf names, book titles and descriptions
+import commons                     # the shared world of words the minds build in
 
 # ---------------------------------------------------------------------------
 # Settings. Every change here belongs in STEWARD_LOG.md, with the reason.
@@ -48,6 +55,11 @@ THREAD_CHARS = 3200                         # a thread up to this long is read w
 SECTION_CHARS = 16000                       # the most a mind can summarize in one pass
 SUMMARY_CONTEXT = 8192                      # working memory for summarizing only (more room to read)
 SUMMARY_TOKENS = 450                        # room for a summary, about 300 words
+
+LOOP_HOURS = 3                              # in loop mode: hours from the start of one session to the next
+STOP_FILE = PROJECT / "STOP.txt"            # in loop mode: create this file to stop after the current session
+ERRORS = PROJECT / "errors.log"             # in loop mode: anything that went wrong, with the time
+AUTO_PUSH = True                            # in loop mode: push each session to GitHub after committing it
 
 OLLAMA_URL = "http://localhost:11434/api/chat"  # local only - never change this to a web address
 
@@ -289,6 +301,8 @@ def describe_shelf(shelf: str) -> str:
 def main(gather: bool = False) -> None:
     """A session. Usually two minds meet in the rotation; with gather=True all the minds meet,
     opened by the steward's words in gathering.txt (run: py ether.py gather)."""
+    global session_context
+    session_context = CONTEXT                           # a gathering may have raised it; start fresh
     LOGS.mkdir(exist_ok=True)
     NAME_FLAGS.clear()
     started = datetime.now()
@@ -301,7 +315,7 @@ def main(gather: bool = False) -> None:
     pair = [MINDS[i] for i in PAIRS[rotation % len(PAIRS)]]
     # A mind that chose last time to rest through its next session sits this one out,
     # and the mind the rotation would have rested takes its place, if it is free.
-    by_choice = [m for m in pair if read_text(folder(m) / REST_FILE)]
+    by_choice = [m for m in MINDS if read_text(folder(m) / REST_FILE)]
     if by_choice:
         spares = [m for m in MINDS if m not in pair and not read_text(folder(m) / REST_FILE)]
         pair = ([m for m in pair if m not in by_choice] + spares)[:2]
@@ -342,6 +356,7 @@ def main(gather: bool = False) -> None:
         if by_choice:                                   # partners are told who chose to rest
             base[mind["name"]] += (f" {' and '.join(m['name'] for m in by_choice)} chose to rest "
                                    "through this session, and will be back next time.")
+        base[mind["name"]] += "\n\n" + commons.overview(commons.load())
         if recent_questions:
             base[mind["name"]] += ("\n\nFrom the question library, where every question the minds have asked "
                                    "stays open to answers, follow-ups and thoughts from any mind:\n"
@@ -416,6 +431,7 @@ def main(gather: bool = False) -> None:
         if scripted:
             log += ["*(reply trimmed where it began writing lines for both minds)*", ""]
 
+    log += visit_commons(order, base, session_number)
     log += endings(order, base, noted, transcript, reading, session_number)
     log += name_check_log()
     log += [f"*Session took {int((datetime.now() - started).total_seconds() // 60)} minutes.*", ""]
@@ -429,6 +445,16 @@ def main(gather: bool = False) -> None:
     for mind in by_choice:                              # rest taken: keep the choice, numbered
         end_rest(mind, session_number)
     print(f"Saved {path}")
+
+
+def visit_commons(order: list[dict], base: dict, session_number: int) -> list[str]:
+    """Each mind's time in the commons, after the conversation. What happened there is added to every
+    mind's context, so their notes to self and words for the steward can speak of it."""
+    log, summary = commons.visit(order, base, session_number, ask, cut_at_script, check_names)
+    if summary:
+        for mind in order:
+            base[mind["name"]] += f"\n\nWhat happened in the commons today:\n{summary}"
+    return log
 
 
 def endings(order: list[dict], base: dict, noted: set, transcript: list, reading: dict,
@@ -585,6 +611,7 @@ def gather_session(started: datetime, session_number: int) -> None:
         base[mind["name"]] = (f"{prompt}\n\nYour note to yourself from last time:\n{latest_note(mind)}"
                               f"\n\nToday is a gathering: all {count_words(len(order))} minds meet "
                               f"together, you, {names_list(others)}.")
+        base[mind["name"]] += "\n\n" + commons.overview(commons.load())
         if recent_questions:
             base[mind["name"]] += ("\n\nFrom the question library, where every question the minds have asked "
                                    "stays open to answers, follow-ups and thoughts from any mind:\n"
@@ -626,6 +653,7 @@ def gather_session(started: datetime, session_number: int) -> None:
         if scripted:
             log += ["*(reply trimmed where it began writing lines for another mind)*", ""]
 
+    log += visit_commons(order, base, session_number)
     log += endings(order, base, noted, transcript, {}, session_number, opening)
     log += name_check_log()
     log += [f"*Session took {int((datetime.now() - started).total_seconds() // 60)} minutes.*", ""]
@@ -952,8 +980,77 @@ def one_line(text: str) -> str:
     return " ".join(text.split())
 
 
+# ---------------------------------------------------------------------------
+# Loop mode: sessions on a schedule, each one committed, without being run again by hand.
+# ---------------------------------------------------------------------------
+
+def note_error(what: str) -> None:
+    with ERRORS.open("a", encoding="utf-8") as f:
+        f.write(f"\n{datetime.now():%Y-%m-%d %H:%M} - {what}\n")
+    print(f"Problem, written to {ERRORS.name}: {what.splitlines()[-1] if what else ''}")
+
+
+def commit_session() -> None:
+    """Commit everything the session changed, then push it if AUTO_PUSH is on."""
+    def git(*args):
+        return subprocess.run(["git", *args], cwd=PROJECT, capture_output=True, text=True)
+    git("add", "-A")
+    if git("diff", "--cached", "--quiet").returncode == 0:
+        return                                          # nothing changed, nothing to commit
+    newest = max(LOGS.glob("*.md"), key=lambda p: p.stat().st_mtime, default=None)
+    title = newest.read_text(encoding="utf-8").splitlines()[0].lstrip("# ") if newest else "Session"
+    done = git("commit", "-m", f"{title} (automatic)")
+    if done.returncode != 0:
+        note_error(f"git commit failed:\n{done.stderr or done.stdout}")
+        return
+    if AUTO_PUSH:
+        pushed = git("push")
+        if pushed.returncode != 0:
+            note_error(f"git push failed (the commit is saved and will go up with the next push):\n{pushed.stderr}")
+
+
+def wait(seconds: float) -> None:
+    """Sleep, but look for STOP.txt every minute so stopping never takes long."""
+    end = time.time() + seconds
+    while time.time() < end and not STOP_FILE.exists():
+        time.sleep(min(60, max(0, end - time.time())))
+
+
+def loop() -> None:
+    """Run a session every LOOP_HOURS hours until STOP.txt exists. A gathering runs whenever
+    gathering.txt has words in it and no mind is resting. Steward's notes are picked up as usual.
+    If something goes wrong, it is written to errors.log and the loop tries again later."""
+    print(f"Loop started. A session every {LOOP_HOURS} hours. Create {STOP_FILE.name} to stop.")
+    failures = 0
+    while not STOP_FILE.exists():
+        started = time.time()
+        try:
+            resting = any(read_text(folder(m) / REST_FILE) for m in MINDS)
+            main(gather=bool(read_text(GATHER_FILE)) and not resting)
+            failures = 0
+        except (Exception, SystemExit):
+            failures += 1
+            note_error(traceback.format_exc())
+        try:
+            commit_session()                            # also saves what a failed session left behind
+        except Exception:
+            note_error(traceback.format_exc())
+        if failures:                                    # try again sooner, waiting longer each time
+            gap = min(LOOP_HOURS * 3600, 600 * 2 ** (failures - 1))
+        else:
+            gap = LOOP_HOURS * 3600 - (time.time() - started)
+        print(f"Next session in about {max(0, int(gap // 60))} minutes.")
+        wait(gap)
+    print(f"Stopped, because {STOP_FILE.name} exists. Delete it before starting the loop again.")
+
+
 if __name__ == "__main__":
-    args = sys.argv[1:]
-    if args and not args[0].lower().startswith("gather"):
-        raise SystemExit(f"Unknown option: {args[0]} Use: py ether.py   or   py ether.py gather")
-    main(gather=bool(args))
+    args = [a.lower() for a in sys.argv[1:]]
+    if not args:
+        main()
+    elif args[0].startswith("gather"):
+        main(gather=True)
+    elif args[0] == "loop":
+        loop()
+    else:
+        raise SystemExit(f"Unknown option: {args[0]} Use: py ether.py, py ether.py gather, or py ether.py loop")
