@@ -17,7 +17,10 @@
       "made_by": "mind-phi4-mini",
       "session": 27,
       "exits": [
-        "open ground"
+        "open ground",
+        "gathering circle",
+        "echo of the unspoken",
+        "pressure points archive"
       ],
       "removed": false
     },
@@ -30,9 +33,49 @@
         "open ground"
       ],
       "removed": false
+    },
+    "gathering circle": {
+      "name": "Gathering Circle",
+      "description": "A small, semi-circular arrangement of stones at the center of the grove for individuals to sit and reflect, fostering a communal but personal space for contemplation and silent gathering.",
+      "made_by": "mind-phi4-mini",
+      "session": 30,
+      "exits": [
+        "reflection grove"
+      ],
+      "removed": false
+    },
+    "echo of the unspoken": {
+      "name": "*Echo of the Unspoken*",
+      "description": "A new place, not yet described.",
+      "made_by": "mind-ministral-3-3b",
+      "session": 30,
+      "exits": [
+        "reflection grove"
+      ],
+      "removed": false
+    },
+    "pressure points archive": {
+      "name": "*Pressure Points Archive*",
+      "description": "Pulse of the Unspoken",
+      "made_by": "mind-ministral-3-3b",
+      "session": 30,
+      "exits": [
+        "reflection grove"
+      ],
+      "removed": false
     }
   },
-  "things": [],
+  "things": [
+    {
+      "name": "Mindful Stones",
+      "description": "Small, smooth stones scattered around the Gathering Circle, each marked with a simple, non-descriptive symbol to invite touch and personal interpretation, encouraging a tactile connection with the sur",
+      "place": "reflection grove",
+      "made_by": "mind-phi4-mini",
+      "session": 30,
+      "writing": [],
+      "removed": false
+    }
+  ],
   "where": {
     "mind-phi4-mini": "reflection grove",
     "mind-ministral-3-3b": "reflection grove"
