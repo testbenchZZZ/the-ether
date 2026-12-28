@@ -12,7 +12,6 @@ each mind writes a summary, and the next gathering begins with all of them.
 Create STOP.txt to stop. Uses the version of ether.py that has loop mode.
 """
 
-import time
 import traceback
 
 import ether
@@ -56,9 +55,7 @@ def summarize() -> None:
 def run() -> None:
     if not ether.read_text(PROMPT):
         raise SystemExit("Write the opening words in series.txt first.")
-    failures = 0
     while int(ether.read_text(LEFT, "0")) > 0 and not ether.STOP_FILE.exists():
-        started = time.time()
         usual = ether.CONTEXT
         try:
             resting = any(ether.read_text(ether.folder(m) / ether.REST_FILE) for m in ether.MINDS)
@@ -70,18 +67,11 @@ def run() -> None:
                 ether.main(gather=True)
                 LEFT.write_text(str(int(ether.read_text(LEFT)) - 1), encoding="utf-8")
                 summarize()
-            failures = 0
         except (Exception, SystemExit):
-            failures += 1
             ether.note_error(traceback.format_exc())
         finally:
             ether.CONTEXT = usual
         ether.commit_session()
-        if int(ether.read_text(LEFT, "0")) > 0:
-            gap = ether.LOOP_HOURS * 3600 - (time.time() - started)
-            if failures:
-                gap = min(ether.LOOP_HOURS * 3600, 600 * 2 ** (failures - 1))
-            ether.wait(gap)
     print("Series finished or stopped.")
 
 

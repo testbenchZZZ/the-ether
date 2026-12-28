@@ -1017,30 +1017,20 @@ def wait(seconds: float) -> None:
 
 
 def loop() -> None:
-    """Run a session every LOOP_HOURS hours until STOP.txt exists. A gathering runs whenever
+    """Run sessions immediately until STOP.txt exists. A gathering runs whenever
     gathering.txt has words in it and no mind is resting. Steward's notes are picked up as usual.
-    If something goes wrong, it is written to errors.log and the loop tries again later."""
-    print(f"Loop started. A session every {LOOP_HOURS} hours. Create {STOP_FILE.name} to stop.")
-    failures = 0
+    If something goes wrong, it is written to errors.log and the loop tries again immediately."""
+    print(f"Loop started. Sessions run immediately. Create {STOP_FILE.name} to stop.")
     while not STOP_FILE.exists():
-        started = time.time()
         try:
             resting = any(read_text(folder(m) / REST_FILE) for m in MINDS)
             main(gather=bool(read_text(GATHER_FILE)) and not resting)
-            failures = 0
         except (Exception, SystemExit):
-            failures += 1
             note_error(traceback.format_exc())
         try:
             commit_session()                            # also saves what a failed session left behind
         except Exception:
             note_error(traceback.format_exc())
-        if failures:                                    # try again sooner, waiting longer each time
-            gap = min(LOOP_HOURS * 3600, 600 * 2 ** (failures - 1))
-        else:
-            gap = LOOP_HOURS * 3600 - (time.time() - started)
-        print(f"Next session in about {max(0, int(gap // 60))} minutes.")
-        wait(gap)
     print(f"Stopped, because {STOP_FILE.name} exists. Delete it before starting the loop again.")
 
 
