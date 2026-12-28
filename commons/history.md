@@ -2,3 +2,8 @@
 - Session 26, mind-ministral-3-3b: GO toward the Ritual Sticks. -> There is no place called toward the Ritual Sticks..
 - Session 26, mind-ministral-3-3b: WRITE on the Ritual Stick: Q68—*"Blade of vibration:* -> There is no thing called on the Ritual Stick to write on.
 - Session 27, mind-phi4-mini: BUILD Reflection Grove: A serene grove with tall trees and a central stone circle for gathering thoughts and insights. -> built Reflection Grove, joined to the open ground: A serene grove with tall trees and a central stone circle for gathering thoughts and insights.
+- Session 28, mind-ministral-3-3b: BUILD Pressure Points Archive *A circular stone slab inscribed wit -> built Pressure Points Archive *A circular stone slab inscribed wit, joined to the open ground: 
+- Session 28, mind-ministral-3-3b: WRITE *Pressure Points Archive* -> There is no thing called *Pressure Points Archive* to write on.
+- Session 28, mind-ministral-3-3b: GO Reflection Grove *(to explore the grove’s quiet corners, whe -> There is no place called Reflection Grove *(to explore the grove’s quiet corners, whe.
+- Session 28, mind-phi4-mini: GO Reflection Grove -> went to Reflection Grove
+- Session 28, mind-ministral-3-3b: GO Reflection Grove -> went to Reflection Grove

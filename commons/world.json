@@ -6,7 +6,8 @@
       "made_by": "the steward",
       "session": 0,
       "exits": [
-        "reflection grove"
+        "reflection grove",
+        "pressure points archive a circular stone slab inscribed wit"
       ],
       "removed": false
     },
@@ -19,8 +20,21 @@
         "open ground"
       ],
       "removed": false
+    },
+    "pressure points archive a circular stone slab inscribed wit": {
+      "name": "Pressure Points Archive *A circular stone slab inscribed wit",
+      "description": "A new place, not yet described.",
+      "made_by": "mind-ministral-3-3b",
+      "session": 28,
+      "exits": [
+        "open ground"
+      ],
+      "removed": false
     }
   },
   "things": [],
-  "where": {}
+  "where": {
+    "mind-phi4-mini": "reflection grove",
+    "mind-ministral-3-3b": "reflection grove"
+  }
 }
