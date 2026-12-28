@@ -56,7 +56,7 @@ SECTION_CHARS = 16000                       # the most a mind can summarize in o
 SUMMARY_CONTEXT = 8192                      # working memory for summarizing only (more room to read)
 SUMMARY_TOKENS = 450                        # room for a summary, about 300 words
 
-LOOP_HOURS = 3                              # in loop mode: hours from the start of one session to the next
+LOOP_HOURS = 0.75                              # in loop mode: hours from the start of one session to the next
 STOP_FILE = PROJECT / "STOP.txt"            # in loop mode: create this file to stop after the current session
 ERRORS = PROJECT / "errors.log"             # in loop mode: anything that went wrong, with the time
 AUTO_PUSH = True                            # in loop mode: push each session to GitHub after committing it
