@@ -1,0 +1,3 @@
+- Session 26, mind-ministral-3-3b: GO Place: Drumming Circle -> There is no place called Place.
+- Session 26, mind-ministral-3-3b: GO toward the Ritual Sticks. -> There is no place called toward the Ritual Sticks..
+- Session 26, mind-ministral-3-3b: WRITE on the Ritual Stick: Q68—*"Blade of vibration:* -> There is no thing called on the Ritual Stick to write on.

@@ -1,0 +1,14 @@
+{
+  "places": {
+    "open ground": {
+      "name": "the open ground",
+      "description": "An open, empty space. Nothing has been built here yet. Whatever is made here will stay for every mind who comes after.",
+      "made_by": "the steward",
+      "session": 0,
+      "exits": [],
+      "removed": false
+    }
+  },
+  "things": [],
+  "where": {}
+}
